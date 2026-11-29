@@ -17,7 +17,7 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--recorder", type=Path, default=Path("target/release/recorder"))
     cli.add_argument("--out", type=Path, required=True)
-    cli.add_argument("--mode", choices=("udp", "can", "ros", "mixed"), default="udp")
+    cli.add_argument("--mode", choices=("udp", "can", "ros", "udp-ros", "mixed"), default="udp")
     cli.add_argument("--seconds", type=int, default=3)
     cli.add_argument("--writer", choices=("sync", "io-uring"), default="sync")
     cli.add_argument("--stop-early", action="store_true", help="send SIGINT after input completes")
@@ -37,7 +37,7 @@ def main():
     can_expected = []
     ros = None
     recording_seconds = args.seconds
-    if args.mode in ("udp", "mixed"):
+    if args.mode in ("udp", "udp-ros", "mixed"):
         for port_mode in ("identity", "zstd"):
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as reserve:
                 reserve.bind(("127.0.0.1", 0))
@@ -59,7 +59,7 @@ def main():
         can.bind((args.interface,))
         parts.append(f'[[sources]]\nid="can"\nkind="socketcan"\ninterface={json.dumps(args.interface)}\nenable_fd=true\nerror_frames=true\n')
         expected["/socketcan/can"] = []
-    if args.mode in ("ros", "mixed"):
+    if args.mode in ("ros", "udp-ros", "mixed"):
         import rclpy
         from rclpy.serialization import serialize_message
         from sensor_msgs.msg import Image
@@ -67,13 +67,14 @@ def main():
         rclpy.init(args=[])
         ros = rclpy.create_node(f"writer_e2e_{os.getpid()}")
         prefix = f"/record_test/run_{os.getpid()}"
-        text = ros.create_publisher(String, f"{prefix}/text", 10)
-        image = ros.create_publisher(Image, f"{prefix}/image", 10)
+        text_topic, image_topic = f"{prefix}/text", f"{prefix}/image"
+        text = ros.create_publisher(String, text_topic, 10)
+        image = ros.create_publisher(Image, image_topic, 10)
         bridge = Path(__file__).with_name("ros2_raw_bridge.py").resolve()
         # Allow DDS discovery to finish before using the requested input window.
         recording_seconds += 20
-        for name, kind in (("text", "std_msgs/msg/String"), ("image", "sensor_msgs/msg/Image")):
-            topic = f"{prefix}/{name}"
+        for name, topic, kind in (("text", text_topic, "std_msgs/msg/String"),
+                                  ("image", image_topic, "sensor_msgs/msg/Image")):
             parts.append(f'[[sources]]\nid="ros-{name}"\nkind="ros2"\ntopic="{topic}"\n'
                          f'message_type="{kind}"\nqos="reliable"\nmax_payload_bytes={4259840 if name == "image" else 65536}\nbridge={json.dumps(str(bridge))}\n')
             expected[topic] = []
@@ -120,15 +121,17 @@ def main():
                         can_expected.append(dict(eff=False, rtr=False, error=False, brs=False, esi=False) | fields)
                         expected["/socketcan/can"].append(payload)
                 if ros and i % 10 == 0:
-                    a = String(data=f"payload-{i}")
+                    a = String(data=f"payload-{i:07d}")
                     size = {0: 1 << 20, 20: 2 << 20, 40: 4 << 20}.get(i, 4)
                     b = Image(height=size // 1024 if size > 4 else 1,
                               width=1024 if size > 4 else 4, encoding="mono8",
                               step=1024 if size > 4 else 4, data=bytes([i % 256]) * size)
-                    text.publish(a)
-                    image.publish(b)
-                    expected["/record_test/text"].append(bytes(serialize_message(a)))
-                    expected["/record_test/image"].append(bytes(serialize_message(b)))
+                    for publisher, topic, typed in ((text, text_topic, a), (image, image_topic, b)):
+                        cdr = bytes(serialize_message(typed))
+                        # Use an aligned sample and publish exactly the bytes being compared.
+                        assert len(cdr) % 4 == 0, (topic, len(cdr))
+                        publisher.publish(cdr)
+                        expected[topic].append(cdr)
                 deadline += .01
                 time.sleep(max(0, deadline - time.monotonic()))
             if args.stop_early:
@@ -192,7 +195,11 @@ def main():
                 assert info["schema"]["name"] == "std_msgs/msg/String"
         actual[topic].append(payload)
     assert channels == set(expected), channels
-    assert actual == expected, {topic: (len(actual[topic]), len(values)) for topic, values in expected.items()}
+    for topic, sent in expected.items():
+        received = actual[topic]
+        assert len(received) == len(sent), (topic, len(received), len(sent))
+        for index, (recorded, original) in enumerate(zip(received, sent)):
+            assert recorded == original, (topic, index, len(recorded), len(original))
     verified = json.loads((args.out / "verify-live.json").read_text())
     assert verified == dict(ok=True, committed=sum(map(len, expected.values())),
                             known_loss=len(udp), source_count=len(expected))

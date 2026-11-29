@@ -1,0 +1,67 @@
+{
+  "environment": {
+    "image": "mcap-player-dev:rust-1.91.1-jazzy",
+    "network": "none",
+    "added_capabilities": [],
+    "kernel": "7.0.0-30-generic",
+    "vcan": "SKIP: host has no vcan0, vcan module inactive"
+  },
+  "cases": [
+    {
+      "status": "PASS",
+      "mode": "ros",
+      "writer": "sync",
+      "sigint": true,
+      "verified": {
+        "committed": 160,
+        "known_loss": 0,
+        "ok": true,
+        "source_count": 2
+      },
+      "queue_peak": 2,
+      "cpu_ns": 108028000,
+      "peak_rss_bytes": 78794752,
+      "mcap_bytes": 7354852,
+      "sources": {
+        "/record_test/run_15/text": 80,
+        "/record_test/run_15/image": 80
+      },
+      "wall_seconds": 8.712835206650198,
+      "image_cdr_sizes": [
+        52,
+        1048624,
+        2097200,
+        4194352
+      ]
+    },
+    {
+      "status": "PASS",
+      "mode": "udp-ros",
+      "writer": "sync",
+      "sigint": true,
+      "verified": {
+        "committed": 2200,
+        "known_loss": 2,
+        "ok": true,
+        "source_count": 4
+      },
+      "queue_peak": 2,
+      "cpu_ns": 178835869,
+      "peak_rss_bytes": 78794752,
+      "mcap_bytes": 7642726,
+      "sources": {
+        "/udp/udp-identity": 1000,
+        "/udp/udp-zstd": 1000,
+        "/record_test/run_1/text": 100,
+        "/record_test/run_1/image": 100
+      },
+      "wall_seconds": 10.726569212973118,
+      "image_cdr_sizes": [
+        52,
+        1048624,
+        2097200,
+        4194352
+      ]
+    }
+  ]
+}

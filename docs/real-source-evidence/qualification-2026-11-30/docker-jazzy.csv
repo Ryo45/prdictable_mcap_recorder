@@ -1,0 +1,3 @@
+mode,status,writer,sigint,committed,known_loss,source_count,image_cdr_sizes,mcap_bytes,wall_seconds
+ros,PASS,sync,True,160,0,2,52 1048624 2097200 4194352,7354852,8.712835206650198
+udp-ros,PASS,sync,True,2200,2,4,52 1048624 2097200 4194352,7642726,10.726569212973118
