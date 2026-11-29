@@ -21,11 +21,17 @@ pub struct FrameId {
 
 pub struct Frame {
     pub id: FrameId,
-    pub planned_ns: u64,
+    pub publish_time: PublishTime,
     pub captured_ns: u64,
     pub queued_ns: u64,
     pub payload: Payload,
     pub size: usize,
+}
+
+/// Source time expressed either on the session clock or already on the Unix clock.
+pub enum PublishTime {
+    SinceSessionStart(u64),
+    UnixNs(u64),
 }
 
 pub enum Payload {
@@ -81,6 +87,7 @@ pub enum Acquisition {
     },
     Ready {
         frame: Frame,
+        scheduled_ns: u64,
         free_after_acquire: usize,
         generation_ns: u64,
     },
@@ -246,12 +253,13 @@ impl SourceAdapter for ScheduledSource<'_> {
                     session_epoch: self.epoch,
                     sequence,
                 },
-                planned_ns,
+                publish_time: PublishTime::SinceSessionStart(planned_ns),
                 captured_ns,
                 queued_ns: now_ns,
                 payload,
                 size: device.source.frame_bytes,
             },
+            scheduled_ns: planned_ns,
             free_after_acquire,
             generation_ns,
         })

@@ -5,7 +5,10 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 
 use anyhow::{Result, ensure};
 
-use super::{Backend, Receipt, codec::Metadata};
+use super::{
+    codec::Metadata,
+    source::{Receipt, SourceBackend},
+};
 
 pub struct Udp {
     socket: UdpSocket,
@@ -46,7 +49,7 @@ impl Udp {
     }
 }
 
-impl Backend for Udp {
+impl SourceBackend for Udp {
     fn descriptor(&self) -> i32 {
         self.socket.as_raw_fd()
     }
@@ -192,7 +195,7 @@ impl Can {
     }
 }
 
-impl Backend for Can {
+impl SourceBackend for Can {
     fn descriptor(&self) -> i32 {
         self.fd.as_raw_fd()
     }

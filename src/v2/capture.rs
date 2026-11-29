@@ -49,6 +49,7 @@ impl Capture<'_> {
             match event {
                 Some(Acquisition::Ready {
                     mut frame,
+                    scheduled_ns,
                     free_after_acquire,
                     generation_ns,
                 }) => {
@@ -58,7 +59,7 @@ impl Capture<'_> {
                         .lock()
                         .unwrap()
                         .record(generation_ns);
-                    let delay = now - frame.planned_ns;
+                    let delay = now - scheduled_ns;
                     source.lateness.lock().unwrap().record(delay);
                     if self
                         .settings
@@ -70,8 +71,8 @@ impl Capture<'_> {
                         self.progress.warn(Warning::ContractViolation, now);
                     }
                     let group = &mut last_group[index];
-                    if group.0 != frame.planned_ns {
-                        *group = (frame.planned_ns, 0);
+                    if group.0 != scheduled_ns {
+                        *group = (scheduled_ns, 0);
                     }
                     group.1 += 1;
                     source.max_burst.fetch_max(group.1, Relaxed);

@@ -6,7 +6,10 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, ensure};
 
-use super::{Backend, Receipt, codec::Metadata};
+use super::{
+    codec::Metadata,
+    source::{Receipt, SourceBackend},
+};
 
 pub struct Ros {
     child: Child,
@@ -106,7 +109,7 @@ fn part(pipe: &mut ChildStdout, target: &mut [u8]) -> Result<Option<usize>> {
     }
 }
 
-impl Backend for Ros {
+impl SourceBackend for Ros {
     fn descriptor(&self) -> i32 {
         self.pipe.as_raw_fd()
     }

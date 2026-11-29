@@ -410,7 +410,7 @@ mod tests {
                     session_epoch: 1,
                     sequence: 0
                 },
-                planned_ns: 0,
+                publish_time: crate::v2::adapter::PublishTime::SinceSessionStart(0),
                 captured_ns: 0,
                 queued_ns: 0,
                 size: 32,
@@ -467,7 +467,7 @@ mod copy_budget_tests {
                     session_epoch: 1,
                     sequence,
                 },
-                planned_ns: 0,
+                publish_time: crate::v2::adapter::PublishTime::SinceSessionStart(0),
                 captured_ns: 0,
                 queued_ns: sequence,
                 size: pool.size(),
@@ -536,7 +536,7 @@ mod global_tests {
                             session_epoch: 0,
                             sequence
                         },
-                        planned_ns: 0,
+                        publish_time: crate::v2::adapter::PublishTime::SinceSessionStart(0),
                         captured_ns: 0,
                         queued_ns: 0,
                         size: 32,

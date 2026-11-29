@@ -151,19 +151,17 @@ impl Group {
     pub(super) fn write_evidence(
         &mut self,
         journal: &mut Journal,
-        boundary: (u64, Option<u32>),
-        finalized: bool,
+        boundary: super::CommitBoundary,
         now: u64,
     ) -> Result<()> {
-        let (end_offset, prefix_crc32) = boundary;
         journal.append(&CommitLine::Group {
             group_id: self.id,
             start_offset: self.start_offset,
-            end_offset,
+            end_offset: boundary.end_offset,
             message_count: self.entries.len() as u64,
             synced_at_ns: now,
-            finalized,
-            prefix_crc32,
+            finalized: boundary.finalized,
+            prefix_crc32: boundary.prefix_crc32,
         })?;
         for entry in &self.entries {
             let span = Span::frame(entry.id);

@@ -20,6 +20,23 @@ use super::metrics::{Progress, SourceProgress, Warning};
 use super::storage::Backend;
 use crate::metrics::ns;
 
+#[derive(Clone, Copy)]
+pub(super) struct CommitBoundary {
+    pub end_offset: u64,
+    pub prefix_crc32: Option<u32>,
+    pub finalized: bool,
+}
+
+pub(super) struct RecordingBounds {
+    pub first_message_offset: u64,
+    pub max_wire_frame: u64,
+}
+
+enum CommitExecution {
+    Barrier(Journal),
+    Overlap(worker::Worker),
+}
+
 pub struct Submitted {
     pub request_id: u64,
     pub frame_id: FrameId,
@@ -58,8 +75,7 @@ pub struct Coordinator<'a> {
     progress: &'a Progress,
     sources: &'a [SourceProgress],
     group: Group,
-    journal: Option<Journal>,
-    worker: Option<worker::Worker>,
+    execution: CommitExecution,
     pending: VecDeque<Arc<Mutex<Group>>>,
     pending_bytes: u64,
     max_wire_frame: u64,
@@ -76,33 +92,31 @@ impl<'a> Coordinator<'a> {
         progress: &'a Progress,
         sources: &'a [SourceProgress],
         commits: File,
-        layout: (u64, u64),
+        bounds: RecordingBounds,
         backend: &Backend,
     ) -> Result<Self> {
-        let mut journal = Some(Journal::new(commits));
+        let journal = Journal::new(commits);
         let limit = settings.durability.sealed_limit();
-        let worker = if settings.durability.mode == DurabilityMode::Overlap {
-            Some(worker::Worker::new(
+        let execution = match settings.durability.mode {
+            DurabilityMode::Barrier => CommitExecution::Barrier(journal),
+            DurabilityMode::Overlap => CommitExecution::Overlap(worker::Worker::new(
                 backend.clone_data_file()?,
-                journal.take().unwrap(),
+                journal,
                 settings.faults.clone(),
                 limit,
                 start,
-            )?)
-        } else {
-            None
+            )?),
         };
         Ok(Self {
             start,
             settings,
             progress,
             sources,
-            group: Group::new(settings, layout.0, sources.len()),
-            journal,
-            worker,
+            group: Group::new(settings, bounds.first_message_offset, sources.len()),
+            execution,
             pending: VecDeque::with_capacity(limit),
             pending_bytes: 0,
-            max_wire_frame: layout.1,
+            max_wire_frame: bounds.max_wire_frame,
             spares: Vec::with_capacity(limit),
             confirmed_groups: 0,
             confirmation: crate::metrics::Histogram::default(),
@@ -136,8 +150,8 @@ impl<'a> Coordinator<'a> {
     pub fn unknown(&mut self, ledger: &mut Ledger<'_>, now: u64, reason: Reason) {
         self.group.unknown(ledger, now, reason);
     }
-    pub fn report(mut self) -> DurabilityReport {
-        if let Some(journal) = self.journal.as_mut() {
+    pub fn into_report(mut self) -> DurabilityReport {
+        if let CommitExecution::Barrier(journal) = &self.execution {
             self.report.journal = journal.report;
         }
         self.report.group_confirmation = Some(self.confirmation.summary());
@@ -147,13 +161,13 @@ impl<'a> Coordinator<'a> {
     pub fn seal(
         &mut self,
         backend: &Backend,
-        boundary: (u64, Option<u32>),
-        final_group: bool,
+        boundary: CommitBoundary,
         ledger: &mut Ledger<'_>,
     ) -> Result<()> {
-        self.group.validate_boundary(boundary.0, final_group)?;
-        if self.worker.is_some() {
-            return self.send(boundary, final_group);
+        self.group
+            .validate_boundary(boundary.end_offset, boundary.finalized)?;
+        if matches!(self.execution, CommitExecution::Overlap(_)) {
+            return self.enqueue_sealed_group(boundary);
         }
         let timer = Instant::now();
         self.report.pending_peak = self.report.pending_peak.max(1);
@@ -162,7 +176,7 @@ impl<'a> Coordinator<'a> {
                 .saturating_add(self.settings.storage_profile.max_sync_ms.unwrap_or(0) * MS),
             Relaxed,
         );
-        let result = self.sync(backend, boundary, final_group);
+        let result = self.sync_barrier_group(backend, boundary);
         let now = ns(self.start.elapsed());
         self.report.barrier_ns += ns(timer.elapsed());
         self.progress.writer_blocked_until_ns.store(now, Relaxed);
@@ -173,12 +187,7 @@ impl<'a> Coordinator<'a> {
         result
     }
 
-    fn sync(
-        &mut self,
-        backend: &Backend,
-        boundary: (u64, Option<u32>),
-        final_group: bool,
-    ) -> Result<()> {
+    fn sync_barrier_group(&mut self, backend: &Backend, boundary: CommitBoundary) -> Result<()> {
         let timer = Instant::now();
         if let Some(delay) = self.settings.faults.durability_sync_delay_ms {
             std::thread::sleep(std::time::Duration::from_millis(delay));
@@ -201,45 +210,43 @@ impl<'a> Coordinator<'a> {
         }
         result.with_context(|| format!("sync group {}", self.group.id()))?;
         self.report.data_syncs += 1;
-        self.report.final_data_synced = final_group;
-        let journal = self.journal.as_mut().unwrap();
+        self.report.final_data_synced = boundary.finalized;
+        let CommitExecution::Barrier(journal) = &mut self.execution else {
+            unreachable!("barrier sync requires the local journal");
+        };
         let journal_start = Instant::now();
-        let result = self
-            .group
-            .write_evidence(journal, boundary, final_group, data_synced_at)
-            .and_then(|()| {
-                self.report.journal_groups_written += 1;
-                if self.settings.faults.journal_fail_group == Some(self.group.id()) {
-                    bail!("injected journal failure");
-                }
-                journal.sync()
-            });
+        let commit = journal.commit_group(
+            &mut self.group,
+            boundary,
+            data_synced_at,
+            self.settings.faults.journal_fail_group,
+        );
         self.report.journal_wait_ns += ns(journal_start.elapsed());
-        if result.is_err() {
-            journal.report.failures += 1;
-            journal.discard_unconfirmed();
+        self.report.journal_groups_written += u64::from(commit.written);
+        if commit.result.is_err() {
             self.progress.journal_failures.fetch_add(1, Relaxed);
         }
-        result.with_context(|| format!("commit journal group {}", self.group.id()))?;
+        commit.result?;
         self.report.journal_syncs += 1;
         self.confirmed_groups += 1;
         self.confirmation.record(ns(timer.elapsed()));
-        self.report.journal_synced = final_group;
+        self.report.journal_synced = boundary.finalized;
         self.group.publish(
-            boundary.0,
+            boundary.end_offset,
             ns(self.start.elapsed()),
             self.progress,
             self.sources,
-            boundary.1.is_some(),
+            boundary.prefix_crc32.is_some(),
         );
         self.progress.last_sync_ns.store(data_synced_at, Relaxed);
         Ok(())
     }
 
     pub fn syncing(&self) -> u64 {
-        self.worker
-            .as_ref()
-            .map_or(0, |worker| worker.syncing.load(Relaxed))
+        match &self.execution {
+            CommitExecution::Barrier(_) => 0,
+            CommitExecution::Overlap(worker) => worker.syncing_group(),
+        }
     }
 
     pub fn observe_submit_overlap(&mut self, syncing: u64, elapsed: u64) {
@@ -249,7 +256,7 @@ impl<'a> Coordinator<'a> {
     }
 
     pub fn can_submit(&self) -> bool {
-        self.worker.is_none()
+        matches!(self.execution, CommitExecution::Barrier(_))
             || (self
                 .pending_bytes
                 .saturating_add(self.group.wire_bytes())
@@ -258,30 +265,36 @@ impl<'a> Coordinator<'a> {
     }
 
     pub fn can_seal(&self) -> bool {
-        self.worker.is_none() || self.pending.len() < self.settings.durability.sealed_limit()
+        matches!(self.execution, CommitExecution::Barrier(_))
+            || self.pending.len() < self.settings.durability.sealed_limit()
     }
 
     pub fn waiting(&mut self, elapsed: u64) {
         self.report.backpressure_ns += elapsed;
     }
 
-    fn send(&mut self, boundary: (u64, Option<u32>), final_group: bool) -> Result<()> {
+    fn enqueue_sealed_group(&mut self, boundary: CommitBoundary) -> Result<()> {
         ensure!(self.can_seal(), "durability queue limit");
         let mut next = self
             .spares
             .pop()
-            .unwrap_or_else(|| Group::new(self.settings, boundary.0, self.sources.len()));
-        next.reset(self.group.id() + 1, self.group.next_request(), boundary.0);
+            .unwrap_or_else(|| Group::new(self.settings, boundary.end_offset, self.sources.len()));
+        next.reset(
+            self.group.id() + 1,
+            self.group.next_request(),
+            boundary.end_offset,
+        );
+        let bytes = self.group.wire_bytes();
         let sealed = Arc::new(Mutex::new(std::mem::replace(&mut self.group, next)));
         let job = worker::Job {
             group: sealed.clone(),
             boundary,
-            final_group,
             sealed_at: ns(self.start.elapsed()),
         };
-        let worker = self.worker.as_ref().unwrap();
-        let bytes = sealed.lock().unwrap().wire_bytes();
-        if worker.tx.as_ref().unwrap().try_send(job).is_err() {
+        let CommitExecution::Overlap(worker) = &self.execution else {
+            unreachable!("sealed groups are queued only in overlap mode");
+        };
+        if worker.try_submit(job).is_err() {
             self.group = Arc::try_unwrap(sealed).ok().unwrap().into_inner().unwrap();
             self.report.worker_failures += 1;
             bail!("durability worker rejected sealed group");
@@ -312,12 +325,10 @@ impl<'a> Coordinator<'a> {
         if self.pending.is_empty() {
             return Ok(());
         }
-        let worker = self.worker.as_ref().unwrap();
-        let result = if wait {
-            worker.rx.recv().map_err(|_| TryRecvError::Disconnected)
-        } else {
-            worker.rx.try_recv()
+        let CommitExecution::Overlap(worker) = &self.execution else {
+            unreachable!("sealed groups are queued only in overlap mode");
         };
+        let result = worker.receive(wait);
         let result = match result {
             Ok(result) => result,
             Err(TryRecvError::Empty) => return Ok(()),
@@ -359,7 +370,7 @@ impl<'a> Coordinator<'a> {
             }
             if let Some(now) = result.data_synced_at {
                 self.report.data_syncs += 1;
-                self.report.final_data_synced = result.final_group;
+                self.report.final_data_synced = result.boundary.finalized;
                 self.progress.last_sync_ns.store(now, Relaxed);
             } else {
                 self.report.sync_failures += 1;
@@ -378,16 +389,16 @@ impl<'a> Coordinator<'a> {
             bail!(error);
         }
         self.report.journal_syncs += 1;
-        self.report.journal_synced = result.final_group;
+        self.report.journal_synced = result.boundary.finalized;
         self.confirmed_groups += 1;
         self.confirmation
             .record(result.confirmed_at.saturating_sub(result.sealed_at));
         group.publish(
-            result.boundary.0,
+            result.boundary.end_offset,
             result.confirmed_at,
             self.progress,
             self.sources,
-            result.boundary.1.is_some(),
+            result.boundary.prefix_crc32.is_some(),
         );
         self.spares.push(group);
         Ok(())

@@ -21,8 +21,9 @@ use super::planner::{Plan, Verdict, analyze};
 use super::pool::{Pool, ReturnPolicy};
 use super::queue::Queue;
 use super::scheduler::Scheduler;
+use super::storage::Backend;
 use super::storage::probe;
-use super::writer::{Writer, WriterReport, backend};
+use super::writer::{Writer, WriterReport};
 use crate::metrics::{cpu_ns, ns, rate, rss_bytes};
 use crate::report::{Outputs, Status, create_new};
 
@@ -216,12 +217,16 @@ fn run(
         progress: &progress,
         queue: &queue,
     };
+    let borrow_return_delays_ns: Vec<_> = devices
+        .iter()
+        .map(|device| device.source.return_delay_us * US)
+        .collect();
     let writer = Writer {
         trace: trace.as_ref(),
         max_wire_frame: settings.max_wire_frame(),
         start,
         settings: &settings,
-        devices: &devices,
+        borrow_return_delays_ns: &borrow_return_delays_ns,
         sources: &sources,
         progress: &progress,
         queue: &queue,
@@ -235,7 +240,7 @@ fn run(
         let (ready, enabled) = mpsc::sync_channel(0);
         let settings = &settings;
         let progress = &progress;
-        let writer = scope.spawn(move || match backend(settings, file) {
+        let writer = scope.spawn(move || match Backend::for_recording(settings, file) {
             Ok(backend) => {
                 let _ = ready.send(());
                 writer.run(writer_ledger, backend, layout, &preamble, commits)

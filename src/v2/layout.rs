@@ -5,7 +5,7 @@ use anyhow::Result;
 use crc32fast::Hasher;
 use mcap::records::op;
 
-use super::adapter::Frame;
+use super::adapter::{Frame, PublishTime};
 use super::config::{Settings, Source, WriterMode};
 use super::mock::{Kind, ros_schema};
 use super::storage::Request;
@@ -15,13 +15,24 @@ pub const TAIL_BYTES: usize = 50;
 
 pub const MESSAGE_HEADER_BYTES: usize = 31;
 
+pub(super) const FIXTURE_PROFILE: &str = "predictable-recorder-v2";
+pub(super) const LIVE_PROFILE: &str = "predictable-recorder-live-v1";
+
+pub(super) struct ChannelRegistration {
+    pub topic: String,
+    pub schema_name: String,
+    pub schema_encoding: String,
+    pub schema: Vec<u8>,
+    pub encoding: String,
+    pub metadata: BTreeMap<String, String>,
+}
+
 pub struct Layout {
     epoch: u64,
     channels: Vec<u16>,
     data_crc: Hasher,
     pub offset: u64,
     recovery_crc: bool,
-    absolute_publish_time: bool,
 }
 
 pub fn topic(source: &Source) -> String {
@@ -87,7 +98,7 @@ impl Layout {
         let mut writer = mcap::WriteOptions::new()
             .use_chunks(false)
             .compression(None)
-            .profile("predictable-recorder-v2")
+            .profile(FIXTURE_PROFILE)
             .library(concat!("predictable_recorder/", env!("CARGO_PKG_VERSION")))
             .create(Cursor::new(Vec::new()))?;
 
@@ -102,54 +113,56 @@ impl Layout {
                 &metadata(index as u16, settings, epoch),
             )?);
         }
-        let preamble = writer.into_inner().into_inner();
-        let mut data_crc = Hasher::new();
-        data_crc.update(&preamble);
-        Ok((
-            Self {
-                epoch,
-                channels,
-                data_crc,
-                offset: preamble.len() as u64,
-                absolute_publish_time: false,
-                recovery_crc: settings.record.writer != WriterMode::Null
-                    && settings
-                        .sources
-                        .iter()
-                        .any(|source| !source.kind.is_synthetic()),
-            },
-            preamble,
+        let recovery_crc = settings.record.writer != WriterMode::Null
+            && settings
+                .sources
+                .iter()
+                .any(|source| !source.kind.is_synthetic());
+        Ok(Self::from_preamble(
+            writer.into_inner().into_inner(),
+            channels,
+            epoch,
+            recovery_crc,
         ))
     }
 
-    pub fn live(
-        registrations: &[super::live::Registration],
-        epoch: u64,
-    ) -> Result<(Self, Vec<u8>)> {
+    pub fn live(registrations: &[ChannelRegistration], epoch: u64) -> Result<(Self, Vec<u8>)> {
         let mut writer = mcap::WriteOptions::new()
             .use_chunks(false)
             .compression(None)
-            .profile("predictable-recorder-live-v1")
+            .profile(LIVE_PROFILE)
             .create(Cursor::new(Vec::new()))?;
         let mut channels = Vec::with_capacity(registrations.len());
         for reg in registrations {
             let id = writer.add_schema(&reg.schema_name, &reg.schema_encoding, &reg.schema)?;
             channels.push(writer.add_channel(id, &reg.topic, &reg.encoding, &reg.metadata)?);
         }
-        let preamble = writer.into_inner().into_inner();
+        Ok(Self::from_preamble(
+            writer.into_inner().into_inner(),
+            channels,
+            epoch,
+            true,
+        ))
+    }
+
+    fn from_preamble(
+        preamble: Vec<u8>,
+        channels: Vec<u16>,
+        epoch: u64,
+        recovery_crc: bool,
+    ) -> (Self, Vec<u8>) {
         let mut data_crc = Hasher::new();
         data_crc.update(&preamble);
-        Ok((
+        (
             Self {
                 epoch,
                 channels,
                 data_crc,
                 offset: preamble.len() as u64,
-                recovery_crc: true,
-                absolute_publish_time: true,
+                recovery_crc,
             },
             preamble,
-        ))
+        )
     }
 
     pub fn message(&mut self, id: u64, frame: Frame, submitted_ns: u64) -> Request {
@@ -159,10 +172,9 @@ impl Layout {
         header[9..11].copy_from_slice(&self.channels[usize::from(frame.id.source)].to_le_bytes());
         header[11..15].copy_from_slice(&(frame.id.sequence as u32).to_le_bytes());
         header[15..23].copy_from_slice(&(self.epoch + frame.captured_ns).to_le_bytes());
-        let publish_time = if self.absolute_publish_time {
-            frame.planned_ns
-        } else {
-            self.epoch + frame.planned_ns
+        let publish_time = match frame.publish_time {
+            PublishTime::SinceSessionStart(offset) => self.epoch + offset,
+            PublishTime::UnixNs(timestamp) => timestamp,
         };
         header[23..31].copy_from_slice(&publish_time.to_le_bytes());
         self.data_crc.update(&header);

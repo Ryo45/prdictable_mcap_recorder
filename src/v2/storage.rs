@@ -7,7 +7,7 @@ use anyhow::{Context, Result};
 use io_uring::{IoUring, opcode, types};
 
 use super::adapter::Frame;
-use super::config::{Faults, IoFault, US, WriterMode};
+use super::config::{Faults, IoFault, Settings, US, WriterMode};
 use super::layout::MESSAGE_HEADER_BYTES;
 
 pub struct Request {
@@ -73,6 +73,15 @@ struct MockRequest {
 }
 
 impl Backend {
+    pub(super) fn for_recording(settings: &Settings, file: Option<File>) -> Result<Self> {
+        Self::new(
+            settings.record.writer,
+            settings.depth(),
+            file,
+            settings.faults.clone(),
+        )
+    }
+
     pub fn new(mode: WriterMode, depth: usize, file: Option<File>, faults: Faults) -> Result<Self> {
         let inner = match mode {
             WriterMode::Sync | WriterMode::Null => Mode::Sync(None),
@@ -432,7 +441,7 @@ mod tests {
                                 session_epoch: 1,
                                 sequence: id,
                             },
-                            planned_ns: 0,
+                            publish_time: crate::v2::adapter::PublishTime::SinceSessionStart(0),
                             captured_ns: 0,
                             queued_ns: 0,
                             size: 40,

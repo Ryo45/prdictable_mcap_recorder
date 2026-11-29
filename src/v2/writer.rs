@@ -1,12 +1,13 @@
 use std::sync::atomic::Ordering::Relaxed;
 use std::time::{Duration, Instant};
 
-use anyhow::Result;
 use serde::Serialize;
 
-use super::adapter::Device;
+use super::adapter::Frame;
 use super::config::{CopyScheduling, Faults, MS, Settings, US, WriterMode, transfer_time};
-use super::durability::{Coordinator, DurabilityReport, Submitted};
+use super::durability::{
+    CommitBoundary, Coordinator, DurabilityReport, RecordingBounds, Submitted,
+};
 use super::integrity::{Layer, Ledger, Reason, Span};
 use super::layout::Layout;
 use super::metrics::{Progress, SourceProgress, Warning};
@@ -37,7 +38,7 @@ pub struct Writer<'a> {
     pub trace: Option<&'a super::copy_trace::CopyTrace>,
     pub start: Instant,
     pub settings: &'a Settings,
-    pub devices: &'a [Device],
+    pub borrow_return_delays_ns: &'a [u64],
     pub sources: &'a [SourceProgress],
     pub progress: &'a Progress,
     pub max_wire_frame: u64,
@@ -62,7 +63,10 @@ impl Writer<'_> {
             self.progress,
             self.sources,
             commits,
-            (layout.offset, self.max_wire_frame),
+            RecordingBounds {
+                first_message_offset: layout.offset,
+                max_wire_frame: self.max_wire_frame,
+            },
             &backend,
         ) {
             Ok(coordinator) => coordinator,
@@ -152,7 +156,7 @@ impl Writer<'_> {
                     break;
                 }
             } else {
-                let barrier = durability.due(now, layout.offset);
+                let group_due = durability.due(now, layout.offset);
                 if queue.closed && queue.depth == 0 && inflight == 0 && durability.can_seal() {
                     let tail = layout.finish();
                     if let Err(error) = backend.write_control(layout.offset, &tail) {
@@ -165,8 +169,11 @@ impl Writer<'_> {
                     report.finalized = true;
                     match durability.seal(
                         &backend,
-                        (layout.offset, layout.prefix_crc()),
-                        true,
+                        CommitBoundary {
+                            end_offset: layout.offset,
+                            prefix_crc32: layout.prefix_crc(),
+                            finalized: true,
+                        },
                         &mut ledger,
                     ) {
                         Ok(()) => (),
@@ -174,11 +181,14 @@ impl Writer<'_> {
                     }
                     break;
                 }
-                if barrier && inflight == 0 && durability.can_seal() {
+                if group_due && inflight == 0 && durability.can_seal() {
                     if let Err(error) = durability.seal(
                         &backend,
-                        (layout.offset, layout.prefix_crc()),
-                        false,
+                        CommitBoundary {
+                            end_offset: layout.offset,
+                            prefix_crc32: layout.prefix_crc(),
+                            finalized: false,
+                        },
                         &mut ledger,
                     ) {
                         self.abort(&mut report, format!("{error:#}"));
@@ -188,31 +198,12 @@ impl Writer<'_> {
                 let paced = !stopping && now < next_submit_ns;
                 if paced {
                     p.writer_blocked_until_ns.store(next_submit_ns, Relaxed);
-                } else if !barrier && durability.can_submit() && inflight < self.settings.depth() {
+                } else if !group_due && durability.can_submit() && inflight < self.settings.depth()
+                {
                     let may_borrow = p.borrowed_in_flight.load(Relaxed)
                         < self.settings.record.max_borrowed_in_flight as u64;
-                    let io_bound = self.settings.storage_profile.max_io_us.unwrap_or(1_000) * US;
                     if let Some(job) = self.queue.claim_write(may_borrow, false, |job| {
-                        let defer = self.settings.record.policy.adaptive()
-                            && job
-                                .frame
-                                .borrowed()
-                                .and_then(|lease| lease.deadline_ns)
-                                .is_some_and(|deadline| {
-                                    deadline
-                                        <= now.saturating_add(io_bound).saturating_add(
-                                            self.devices[usize::from(job.frame.id.source)]
-                                                .source
-                                                .return_delay_us
-                                                * US,
-                                        )
-                                });
-                        if defer && self.settings.record.copy_scheduling == CopyScheduling::Global {
-                            p.global_copy
-                                .borrow_admission_deferrals
-                                .fetch_add(1, Relaxed);
-                        }
-                        defer
+                        self.should_defer_borrow(&job.frame, now)
                     }) {
                         let frame = job.frame;
                         if let Some(trace) = self.trace {
@@ -302,12 +293,31 @@ impl Writer<'_> {
         }
         report.cpu_ns = crate::metrics::cpu_ns(ClockId::ThreadCPUTime) - cpu_start;
         report.groups = durability.groups();
-        report.durability = durability.report();
+        report.durability = durability.into_report();
         report.final_sync = report.durability.final_data_synced;
         report.end_elapsed_ns = self.now();
         report.data_end_offset = layout.offset;
         report.bytes_accepted_by_storage = p.written_bytes.load(Relaxed);
         report
+    }
+
+    fn should_defer_borrow(&self, frame: &Frame, now: u64) -> bool {
+        let defer = self.settings.record.policy.adaptive()
+            && frame
+                .borrowed()
+                .and_then(|lease| lease.deadline_ns)
+                .is_some_and(|deadline| {
+                    let io_bound = self.settings.storage_profile.max_io_us.unwrap_or(1_000) * US;
+                    let return_delay = self.borrow_return_delays_ns[usize::from(frame.id.source)];
+                    deadline <= now.saturating_add(io_bound).saturating_add(return_delay)
+                });
+        if defer && self.settings.record.copy_scheduling == CopyScheduling::Global {
+            self.progress
+                .global_copy
+                .borrow_admission_deferrals
+                .fetch_add(1, Relaxed);
+        }
+        defer
     }
 
     fn completed(
@@ -326,9 +336,8 @@ impl Writer<'_> {
         let submitted_ns = completion.request.submitted_ns;
         // Original completion is the point where we can release the lease.
         if let Some(trace) = self.trace {
-            let reusable = borrowed.then(|| {
-                now.saturating_add(self.devices[usize::from(id.source)].source.return_delay_us * US)
-            });
+            let reusable = borrowed
+                .then(|| now.saturating_add(self.borrow_return_delays_ns[usize::from(id.source)]));
             trace.frame(
                 "writer_completion",
                 now,
@@ -466,13 +475,4 @@ impl Stalls {
             p.writer_blocked_until_ns.store(writer.now(), Relaxed);
         }
     }
-}
-
-pub fn backend(settings: &Settings, file: Option<std::fs::File>) -> Result<Backend> {
-    Backend::new(
-        settings.record.writer,
-        settings.depth(),
-        file,
-        settings.faults.clone(),
-    )
 }

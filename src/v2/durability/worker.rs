@@ -2,7 +2,7 @@ use std::fs::File;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicU64, Ordering::Relaxed},
-    mpsc::{self, Receiver, SyncSender},
+    mpsc::{self, Receiver, SyncSender, TryRecvError, TrySendError},
 };
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -11,6 +11,7 @@ use crate::metrics::ns;
 use anyhow::{Context, Result, bail};
 
 use super::{
+    CommitBoundary,
     group::Group,
     journal::{Journal, JournalReport},
 };
@@ -19,15 +20,13 @@ use crate::v2::config::Faults;
 pub(super) struct Job {
     pub group: Arc<Mutex<Group>>,
     pub sealed_at: u64,
-    pub boundary: (u64, Option<u32>),
-    pub final_group: bool,
+    pub boundary: CommitBoundary,
 }
 
 pub(super) struct Outcome {
     pub id: u64,
     pub sealed_at: u64,
-    pub boundary: (u64, Option<u32>),
-    pub final_group: bool,
+    pub boundary: CommitBoundary,
     pub sync_elapsed: Option<u64>,
     pub data_synced_at: Option<u64>,
     pub confirmed_at: u64,
@@ -38,9 +37,9 @@ pub(super) struct Outcome {
 }
 
 pub(super) struct Worker {
-    pub tx: Option<SyncSender<Job>>,
-    pub rx: Receiver<Outcome>,
-    pub syncing: Arc<AtomicU64>,
+    tx: Option<SyncSender<Job>>,
+    rx: Receiver<Outcome>,
+    syncing: Arc<AtomicU64>,
     handle: Option<JoinHandle<()>>,
 }
 
@@ -89,20 +88,14 @@ impl Worker {
                         sync.with_context(|| format!("sync group {id}"))?;
                         let now = ns(start.elapsed());
                         data_synced_at = Some(now);
-                        let journal_result = group
-                            .write_evidence(&mut journal, job.boundary, job.final_group, now)
-                            .and_then(|()| {
-                                journal_written = true;
-                                if faults.journal_fail_group == Some(id) {
-                                    bail!("injected journal failure");
-                                }
-                                journal.sync()
-                            });
-                        if journal_result.is_err() {
-                            journal.report.failures += 1;
-                            journal.discard_unconfirmed();
-                        }
-                        journal_result.with_context(|| format!("commit journal group {id}"))
+                        let commit = journal.commit_group(
+                            &mut group,
+                            job.boundary,
+                            now,
+                            faults.journal_fail_group,
+                        );
+                        journal_written = commit.written;
+                        commit.result
                     })();
                     failed |= result.is_err();
                     drop(group);
@@ -112,7 +105,6 @@ impl Worker {
                             id,
                             sealed_at: job.sealed_at,
                             boundary: job.boundary,
-                            final_group: job.final_group,
                             sync_elapsed,
                             data_synced_at,
                             confirmed_at: ns(start.elapsed()),
@@ -134,6 +126,24 @@ impl Worker {
             syncing,
             handle: Some(handle),
         })
+    }
+    pub(super) fn syncing_group(&self) -> u64 {
+        self.syncing.load(Relaxed)
+    }
+
+    pub(super) fn try_submit(&self, job: Job) -> Result<(), TrySendError<Job>> {
+        self.tx
+            .as_ref()
+            .expect("worker channel is open until drop")
+            .try_send(job)
+    }
+
+    pub(super) fn receive(&self, wait: bool) -> Result<Outcome, TryRecvError> {
+        if wait {
+            self.rx.recv().map_err(|_| TryRecvError::Disconnected)
+        } else {
+            self.rx.try_recv()
+        }
     }
 }
 

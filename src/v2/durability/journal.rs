@@ -2,7 +2,9 @@ use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::time::Instant;
 
-use anyhow::Result;
+use anyhow::{Context, Result, bail};
+
+use super::{CommitBoundary, group::Group};
 use serde::Serialize;
 
 use super::super::integrity::CommitLine;
@@ -23,12 +25,43 @@ pub struct JournalReport {
     pub rollback_failed: bool,
 }
 
+pub(super) struct JournalCommit {
+    pub written: bool,
+    pub result: Result<()>,
+}
+
 impl Journal {
     pub(super) fn new(file: File) -> Self {
         Self {
             output: Some(BufWriter::new(file)),
             confirmed_end: 0,
             report: JournalReport::default(),
+        }
+    }
+
+    pub(super) fn commit_group(
+        &mut self,
+        group: &mut Group,
+        boundary: CommitBoundary,
+        data_synced_at: u64,
+        injected_failure: Option<u64>,
+    ) -> JournalCommit {
+        let id = group.id();
+        let evidence = group.write_evidence(self, boundary, data_synced_at);
+        let written = evidence.is_ok();
+        let result = evidence.and_then(|()| {
+            if injected_failure == Some(id) {
+                bail!("injected journal failure");
+            }
+            self.sync()
+        });
+        if result.is_err() {
+            self.report.failures += 1;
+            self.discard_unconfirmed();
+        }
+        JournalCommit {
+            written,
+            result: result.with_context(|| format!("commit journal group {id}")),
         }
     }
 
@@ -44,7 +77,7 @@ impl Journal {
         result
     }
 
-    pub(super) fn sync(&mut self) -> Result<()> {
+    fn sync(&mut self) -> Result<()> {
         let start = Instant::now();
         let output = self.output.as_mut().unwrap();
         output.flush()?;
@@ -56,10 +89,8 @@ impl Journal {
         self.confirmed_end = output.get_ref().metadata()?.len();
         Ok(())
     }
-}
 
-impl Journal {
-    pub(super) fn discard_unconfirmed(&mut self) {
+    fn discard_unconfirmed(&mut self) {
         if let Some(output) = self.output.take() {
             let (file, _) = output.into_parts();
             if file
