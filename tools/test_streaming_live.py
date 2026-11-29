@@ -9,7 +9,7 @@ import struct
 import subprocess
 import zlib
 
-from decode_live import MAGIC, messages
+from decode_live import MAGIC, candump, decode, messages
 
 MIB = 1024 * 1024
 
@@ -25,7 +25,7 @@ def record(op, body):
 
 def fixture(root, sequences, *, kind="ros2", legacy=False, loss=(), generated=None,
             payload_bytes=8, group_size=4, bad_crc=False, bad_payload=False,
-            bad_schema=False, transform_metadata=None):
+            bad_schema=False, bad_footer=False, transform_metadata=None, interleaved=False):
     root.mkdir()
     paths = root / "run.mcap", root / "run-commits.jsonl"
     max_payload = payload_bytes if kind == "ros2" else 64
@@ -53,16 +53,18 @@ def fixture(root, sequences, *, kind="ros2", legacy=False, loss=(), generated=No
             struct.pack_into("<I", header, 12, 0x321)
             header[16] = 1
         payload = bytes(header) + b"x"
-    meta = {"stream_id": "0", "source_id": "source", "source_kind": kind,
-            "session_epoch": "100", "max_payload_bytes": str(max_payload)}
-    if transform_metadata is not None:
-        meta["transform"] = transform_metadata
-    metadata = b"".join(text(k) + text(v) for k, v in meta.items())
+    source_ids = ["source", "other"] if interleaved else ["source"]
     prefix = MAGIC + record(1, text("predictable-recorder-live-v1") + text("independent-fixture"))
     prefix += record(3, struct.pack("<H", 1) + text(schema_name) + text(schema_encoding)
                      + struct.pack("<I", len(schema)) + schema)
-    prefix += record(4, struct.pack("<HH", 1, 1) + text("/fixture") + text(encoding)
-                     + struct.pack("<I", len(metadata)) + metadata)
+    for stream, source_id in enumerate(source_ids):
+        meta = {"stream_id": str(stream), "source_id": source_id, "source_kind": kind,
+                "session_epoch": "100", "max_payload_bytes": str(max_payload)}
+        if transform_metadata is not None:
+            meta["transform"] = transform_metadata
+        metadata = b"".join(text(k) + text(v) for k, v in meta.items())
+        prefix += record(4, struct.pack("<HH", stream + 1, 1) + text(f"/fixture/{source_id}") + text(encoding)
+                         + struct.pack("<I", len(metadata)) + metadata)
     with paths[0].open("xb") as mcap, paths[1].open("x") as journal:
         crc = zlib.crc32(prefix)
         mcap.write(prefix)
@@ -81,21 +83,23 @@ def fixture(root, sequences, *, kind="ros2", legacy=False, loss=(), generated=No
             journal.write(json.dumps(dict(type="group", group_id=group, start_offset=start,
                                           end_offset=end, message_count=len(members), synced_at_ns=group,
                                           finalized=finalized, prefix_crc32=crc)) + "\n")
-            for sequence in members:
-                journal.write(json.dumps(dict(type="frames", group_id=group, stream=0,
+            for stream, sequence in members:
+                journal.write(json.dumps(dict(type="frames", group_id=group, stream=stream,
                                               start=sequence, end=sequence + 1)) + "\n")
             members.clear()
             start = end
             group += 1
 
         for offset, sequence in enumerate(sequences):
-            append(record(5, struct.pack("<HIQQ", 1, sequence, 100 + offset, 100 + offset) + payload))
-            members.append(sequence)
-            if len(members) == group_size:
-                commit(False)
+            for stream in range(len(source_ids)):
+                stamp = 102 + 2 * offset - stream
+                append(record(5, struct.pack("<HIQQ", stream + 1, sequence, stamp, stamp) + payload))
+                members.append((stream, sequence))
+                if len(members) == group_size:
+                    commit(False)
         append(record(15, struct.pack("<I", crc ^ int(bad_crc))))
         footer_prefix = struct.pack("<BQ", 2, 20) + bytes(16)
-        append(footer_prefix + struct.pack("<I", zlib.crc32(footer_prefix)) + MAGIC)
+        append(footer_prefix + struct.pack("<I", zlib.crc32(footer_prefix) ^ int(bad_footer)) + MAGIC)
         commit(True)
     with (root / "run-loss.jsonl").open("x") as file:
         for a, b in loss:
@@ -108,7 +112,7 @@ def fixture(root, sequences, *, kind="ros2", legacy=False, loss=(), generated=No
                   before_accept_loss=lost, after_accept_loss=0, unknown=0)
     summary = dict(live_version=1, ok=True, loss_log_synced=True, session_epoch=100,
                    writer=dict(final_sync=True, groups=group), durability=dict(journal_synced=True),
-                   sources=[dict(id="source", source_kind=kind, counts=counts)])
+                   sources=[dict(id=source_id, source_kind=kind, counts=counts) for source_id in source_ids])
     (root / "run-summary.json").write_text(json.dumps(summary))
     return paths[0], paths[1]
 
@@ -125,6 +129,24 @@ def verify(binary, path, error=None, rss=None):
     return json.loads(result.stdout)
 
 
+def verify_candump_fields():
+    frames = [
+        (0x321, 0, 0, 12, b"abcdefgh", "321#6162636465666768_C"),
+        (0xc0001234, 0, 0, 13, b"", "00001234#R8_D"),
+        (0x40000321, 0, 0, 0, b"", "321#R"),
+        (0x20000004, 0, 0, 8, bytes(8), "20000004#0000000000000000"),
+        (0x80001234, 1, 7, 255, bytes(range(12)), "00001234##7000102030405060708090A0B"),
+    ]
+    encoding = "recorder-socketcan-v1"
+    for can_id, fd, flags, dlc, payload, expected in frames:
+        header = bytearray(56)
+        struct.pack_into("<BBBBIIIB", header, 0, 1, 0, fd, flags, len(payload), 3, can_id, dlc)
+        info, body = decode(encoding, bytes(header) + payload)
+        assert info["original_size"] == len(body) and body == payload
+        assert candump(info | dict(encoding=encoding, log_time=1_234_567_890,
+                                   channel=dict(interface="vcan0")), body) == f"(1.234567) vcan0 {expected}"
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--out", required=True, type=Path)
@@ -136,7 +158,8 @@ def main():
         cli.error("requires 2 GiB free for up to 320 MiB of fixture output")
     args.out.mkdir(exist_ok=False)
     binary = args.recorder.resolve(strict=True)
-    cases = []
+    verify_candump_fields()
+    cases = ["socketcan-compact-fields"]
     for kind in ("udp", "socketcan"):
         payloads = []
         for old in (True, False):
@@ -151,6 +174,13 @@ def main():
                       loss=[(32771, 32773), (32766, 32770), (0, 32766)])
     assert verify(binary, path)["known_loss"] == 32772
     cases.append("unordered-loss")
+    path, _ = fixture(args.out / "interleaved-sources", [0, 1], kind="udp", interleaved=True)
+    assert verify(binary, path) == dict(ok=True, source_count=2, committed=4, known_loss=0)
+    assert [(info["topic"], info["sequence"], info["log_time"]) for info, _ in messages(path)] == [
+        ("/fixture/source", 0, 102), ("/fixture/other", 0, 101),
+        ("/fixture/source", 1, 104), ("/fixture/other", 1, 103),
+    ]
+    cases.append("interleaved-sources")
     specs = [
         ("bad-crc", [0], dict(bad_crc=True), "invalid data section CRC"),
         ("bad-payload", [0], dict(kind="udp", bad_payload=True), "decoded payload length mismatch"),
@@ -166,6 +196,15 @@ def main():
         path, _ = fixture(args.out / name, sequences, **settings)
         verify(binary, path, error)
         cases.append(name)
+    path, _ = fixture(args.out / "bad-footer", [0], bad_footer=True)
+    verify(binary, path, "invalid footer CRC")
+    try:
+        list(messages(path))
+    except ValueError as error:
+        assert str(error) == "invalid live MCAP footer"
+    else:
+        raise AssertionError("independent reader accepted an invalid footer CRC")
+    cases.append("bad-footer")
     for name, error in (("prefix", "prefix CRC mismatch"), ("missing-commit-span", "commit span count")):
         path, journal = fixture(args.out / name, [0], group_size=1)
         lines = journal.read_text().splitlines()

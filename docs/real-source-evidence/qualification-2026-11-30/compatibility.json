@@ -1,0 +1,20 @@
+[
+  {
+    "case": "master_schema_with_streaming_verifier",
+    "status": "PASS",
+    "schema_encoding": "recorder-binary-v1",
+    "committed": 400,
+    "known_loss": 2,
+    "ok": true,
+    "source_count": 2
+  },
+  {
+    "case": "embedded_schema_with_master_verifier",
+    "status": "PASS",
+    "schema_encoding": "recorder-binary-layout-json-v1",
+    "committed": 400,
+    "known_loss": 2,
+    "ok": true,
+    "source_count": 2
+  }
+]

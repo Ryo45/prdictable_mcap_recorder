@@ -56,7 +56,7 @@ python3 -B tools/run_real_source_validation.py --interface vcan0 \
   --out target/live-real-qualification --require-all
 ```
 
-UDP は identity/Zstd の100 Hz送信と空 Datagram、過大 Datagram を照合する。CAN は Classical の len8 DLC、RTR、ERR、CAN FD の EFF/BRS/ESI と Payload を確認する。ROS 2 は String と小さい Image に加え、1、2、4 MiB の Image を送り、生 CDR、Schema と依存型、QoS を照合する。混在試験は単一 MCAP で Source ごとの連番と内容を検証し、SIGINT 後の最終同期とバッファ返却を確認する。複数 Source の間で全 Source 共通の物理到着順は仮定しない。`--writer io-uring` で利用可能な io_uring を選べる。
+UDP は identity/Zstd の100 Hz送信と空 Datagram、過大 Datagram を照合する。Loss Ledgerでは各UDP Sourceの連番0が `datagram_truncated` として記録されたことも照合する。CAN は Classical の len8 DLC、RTR、ERR、CAN FD の EFF/BRS/ESI と Payload を確認する。ROS 2 は String と小さい Image に加え、1、2、4 MiB の Image を送り、生 CDR、Schema と依存型、QoS を照合する。Topic名に試行のPIDを含め、Recorderの実行上限にDDS探査用の20秒を加える。混在試験は単一MCAPの全Channelを照合し、Source内の連番・時刻・内容をそれぞれ確認する。独立のRecorderプロセスグループにSIGINTを送り、最終データ同期、Journal同期、Loss Ledger同期と全Owned Buffer返却を確認する。`--writer io-uring` で利用可能な io_uring を選べる。
 
 出力先に `results.json` と `results.csv` を保存する。JSON には Source 別件数、CSV には試験ごとの PASS・FAIL・SKIP、環境理由、確定件数、既知欠損が入る。`--require-all` で SKIP があった場合も両形式を保存して終了コード1を返す。
 
@@ -67,9 +67,24 @@ python3 -B tools/test_streaming_live.py --out target/live-streaming-qualificatio
 python3 -B tools/decode_live.py target/live-real-qualification/udp/run.mcap --schemas
 ```
 
-Fixture スイートは、旧／新 UDP と CAN の同一 Payload 復元、CRCとPayloadの破損、宣言された Transform と本文の不一致、Schema改変、Journal の CRC改変／メンバー欠損、重複連番・申告なしの穴・不整合な欠損、順不同の正しい欠損を検査する。8 MiB と272 MiB に近い2ファイルはメッセージサイズをともに1 MiBとしてピーク RSS を比較する。`/usr/bin/time` を利用する。ケース名、ファイルサイズ、ピーク RSS は `results.json` と `results.csv` に保存する。Fixture はディスク上に独立に生成した試験データで、DDS や NVMe の耐障害性は評価対象外。
+Fixture スイートは、旧／新 UDP と CAN の同一 Payload 復元、CANの表示内容、CRCとPayloadの破損、宣言された Transform と本文の不一致、Schema改変、Journal の CRC改変／メンバー欠損、重複連番・申告なしの穴・不整合な欠損、順不同の正しい欠損を検査する。Source間で `log_time` が前後する一方で各Sourceの順序が正しい録画も受理する。Footer CRCの検査はRust Verifierと独立Decoderの両方で実行する。8 MiB と272 MiB に近い2ファイルはメッセージサイズをともに1 MiBとしてピーク RSS を比較する。`/usr/bin/time` を利用する。ケース名、ファイルサイズ、ピーク RSS は `results.json` と `results.csv` に保存する。Fixture はディスク上に独立に生成した試験データで、DDS や NVMe の耐障害性は評価対象外。
 
-## 今回の実行結果
+## 2026-11-30の検証結果
+
+GitHubの `master` は `f753d7d`。Linux 7.0.0-30-generic、Rust 1.91.1、Python 3.12.3で、`cargo fmt --check`、Clippy、Rust **69テスト**が通過した。ROS 2 SDKなしでビルドした。グループSIGINTのROS Bridge Fixtureは同じテストを基点で実行するとブリッジ分離の検査に失敗し、変更後は最終同期・全Lease返却・独立Verifierまで通過した。
+
+| 試験 | 結果 |
+|---|---|
+| ホスト実UDP Sync・io_uring | 各PASS。Identity 200件とZstd 200件、意図した切詰め2件の理由・連番、全Channel、グループSIGINT、最終同期と全バッファ返却を確認 |
+| 旧Schemaの実UDP録画 | PASS。基点のRecorderが出力した400件を変更後のVerifierと独立Decoderで照合。新Schemaの実UDP録画を基点のVerifierでも検証 |
+| SocketCAN ABI、ROS Bridge Fixture | PASS。Classical/FDのABI、4 MiBのCDR、グループSIGINT、最終同期、Recoveryを確認 |
+| ストリーミングFixture | 20ケースPASS。8,389,207 byteで5,388 KiB、285,221,455 byteで5,412 KiBのピークRSS。入力が約34倍、RSS差は24 KiB |
+| サンドボックスのネイティブ試験 | SKIP。UDP・CANのソケットおよびio_uringは `EPERM`、ROS 2 Pythonモジュールなし |
+| ホスト実CAN・実ROS 2・3系統の実混在 | SKIP。`vcan0` がなく、`rclpy` が未導入。分離したテスト用ネットワーク名前空間の作成も権限不足 |
+
+Mockは同じNVMe／ext4、CPU 0–7、2系統×1 MiBで、基点と変更後を交互に各3回測定した。通常ペースでは最終同期込みの中央値が1.0145→1.0156 GB/s、観測最大Queueが12→13枠。短時間高ペースでは1.4163→1.4345 GB/s、最大Queueが64→57枠。基点の短時間高ペース1試行に申告済み欠損が1件あり、変更後は0件。全12試行でVerifier合格、Unknown・破損・期限超過は0。全走行は0.09～0.18秒の入力で、差の原因と持続帯域は未確定。[検証とMock比較のJSON・CSV](real-source-evidence/qualification-2026-11-30)
+
+## 先行検証の結果
 
 基点は GitHub master `f753d7d`。Linux 7.0.0-30-generic。サンドボックスでは UDP ソケット、CAN ソケット、io_uring に権限制限がある。ホストで必要な許可を得て既存設定のまま実行した。フォーマット、Clippy、Rust **68テスト**が通過。
 

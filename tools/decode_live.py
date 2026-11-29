@@ -55,7 +55,8 @@ def decode(encoding, payload):
         body = output.raw[:length]
     if transform not in (0, 1) or len(body) != length:
         raise ValueError("invalid transform or payload size")
-    info = dict(version=version, transform=("identity", "zstd")[transform], interface_index=interface)
+    info = dict(version=version, transform=("identity", "zstd")[transform],
+                interface_index=interface, original_size=length)
     if encoding == "recorder-udp-v1":
         def addr(family, offset):
             if family == 0:
@@ -82,6 +83,7 @@ def messages(path, on_channel=None):
         crc = zlib.crc32(MAGIC)
         channels = {}
         schemas = {}
+        header_seen = False
         data_end = False
         while prefix := file.read(9):
             op, length = struct.unpack("<BQ", prefix)
@@ -90,13 +92,23 @@ def messages(path, on_channel=None):
             data = file.read(length)
             if len(data) != length:
                 raise ValueError("truncated record")
-            if op == 0x0f:
+            if op == 0x01 and not header_seen:
+                (profile, _), end = unpack_strings(data, 0, 2)
+                if profile != "predictable-recorder-live-v1" or end != len(data):
+                    raise ValueError("invalid live MCAP header")
+                header_seen = True
+            elif not header_seen:
+                raise ValueError("missing live MCAP header")
+            elif op == 0x0f and not data_end:
                 if struct.unpack("<I", data)[0] != crc:
                     raise ValueError("MCAP data CRC mismatch")
                 data_end = True
             elif op == 0x02:
                 if not data_end or file.read(8) != MAGIC or file.read(1):
                     raise ValueError("invalid MCAP tail")
+                summary, offsets, footer_crc = struct.unpack("<QQI", data)
+                if summary or offsets or footer_crc != zlib.crc32(prefix + data[:16]):
+                    raise ValueError("invalid live MCAP footer")
                 return
             elif data_end:
                 raise ValueError("unexpected post-DataEnd record")
@@ -104,7 +116,7 @@ def messages(path, on_channel=None):
                 schema_id, = struct.unpack_from("<H", data)
                 (name, encoding), offset = unpack_strings(data, 2, 2)
                 size, = struct.unpack_from("<I", data, offset)
-                if offset + 4 + size != len(data) or schema_id in schemas:
+                if offset + 4 + size != len(data) or not schema_id or schema_id in schemas:
                     raise ValueError("invalid schema record")
                 schemas[schema_id] = dict(name=name, encoding=encoding, data=data[offset + 4:])
             elif op == 0x04:
@@ -117,7 +129,7 @@ def messages(path, on_channel=None):
                 while offset < stop:
                     (key, value), offset = unpack_strings(data, offset, 2)
                     metadata[key] = value
-                if offset != stop or stop != len(data):
+                if offset != stop or stop != len(data) or not identifier or identifier in channels:
                     raise ValueError("bad channel metadata")
                 schema = schemas[schema_id]
                 check_schema(encoding, schema)
@@ -130,6 +142,8 @@ def messages(path, on_channel=None):
                 info, body = decode(encoding, data[22:])
                 yield dict(topic=topic, encoding=encoding, sequence=sequence, log_time=log_time,
                            publish_time=publish_time, channel=metadata, schema=schema, **info), body
+            else:
+                raise ValueError(f"unexpected live MCAP opcode {op:#04x}")
             crc = zlib.crc32(data, zlib.crc32(prefix, crc))
         raise ValueError("missing MCAP footer")
 
@@ -138,10 +152,19 @@ def candump(info, payload):
     if info["encoding"] != "recorder-socketcan-v1":
         return None
     timestamp = f"{info['log_time'] // 10**9}.{info['log_time'] % 10**9 // 1000:06}"
-    identifier = info["raw_can_id"] & (0x3fffffff if info["error"] else 0x1fffffff)
+    identifier_mask = 0x3fffffff if info["error"] else 0x1fffffff if info["eff"] else 0x7ff
+    identifier = info["raw_can_id"] & identifier_mask
     can_id = f"{identifier:08X}" if info["eff"] or info["error"] else f"{identifier:03X}"
-    frame = (f"##{info['fd_flags'] & 0xf:X}{payload.hex().upper()}" if info["fd"]
-             else f"#R{info['dlc']:X}" if info["rtr"] else f"#{payload.hex().upper()}")
+    if info["fd"]:
+        frame = f"##{info['fd_flags'] & 0xf:X}{payload.hex().upper()}"
+    else:
+        dlc = info["dlc"]
+        if info["rtr"]:
+            frame = f"#R{min(dlc, 8):X}" if dlc else "#R"
+        else:
+            frame = f"#{payload.hex().upper()}"
+        if dlc > 8:
+            frame += f"_{dlc:X}"
     return f"({timestamp}) {info['channel']['interface']} {can_id}{frame}"
 
 

@@ -1,0 +1,37 @@
+{
+  "status": "PASS",
+  "cases": [
+    "socketcan-compact-fields",
+    "udp-legacy",
+    "udp-embedded",
+    "socketcan-legacy",
+    "socketcan-embedded",
+    "unordered-loss",
+    "interleaved-sources",
+    "bad-crc",
+    "bad-payload",
+    "bad-schema",
+    "bad-transform",
+    "duplicate",
+    "unreported-hole",
+    "overlapping-loss",
+    "false-loss",
+    "bad-footer",
+    "prefix",
+    "missing-commit-span",
+    "8mib",
+    "272mib"
+  ],
+  "measurements": [
+    {
+      "case": "8mib",
+      "bytes": 8389207,
+      "peak_rss_kib": 5388
+    },
+    {
+      "case": "272mib",
+      "bytes": 285221455,
+      "peak_rss_kib": 5412
+    }
+  ]
+}

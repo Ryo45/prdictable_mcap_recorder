@@ -8,7 +8,7 @@
 - 共通 Ingress は観測連番と受信時刻を付与する。受信済み bytes をスレッド専用 scratch から Source 別の事前確保済み Owned Lease に格納する。Identity の UDP/CAN は scratch→Lease へ一度格納する。Zstd では Lease へ直接圧縮する。ROS 2 は Middleware と pipe でコピーが生じるが、CDR のデシリアライズ・再生成・JSON変換は行わない。
 - `transform.rs` は入力と出力の slice と再利用可能なコンテキストを扱う。1入力→1出力。変換結果の長さを Codec が記録し、変換失敗では成功レコードを生成せずロス台帳に記録する。`codec.rs` はエンベロープ、Encoding、解釈を担当する。余分な変換は単一の設定段で拒否する。ROS 2 の `cdr` は identity のみ。
 - 変換は同一 Source の受信スレッド内で行い、Source 内順序を維持する。バッファ数、scratch サイズ、Queue サイズ、Groupメタデータ、MCAP 最大出力量を制限する。Queue が満杯のときは `queue_full`、空き Owned Lease がないときは既存の `dma_pool_exhausted` 理由を再利用する。同期・コピーの別スレッドを待つ第2の Transform Queue は導入していない。
-- 入力スレッドを停止して処理中の変換を完了し、Queue を閉じる。Writer が元の I/O Completion まで Lease を保持し、Coordinator が最終データと Journal を同期、Monitor が Loss Ledger を同期してから Summary を確定する。入力側 socket や DDS に残っていて Recorder がまだ観測していないメッセージは drain の保証範囲外。
+- 入力スレッドを停止して処理中の変換を完了し、Queue を閉じる。ROS 2ブリッジを独立のプロセスグループで起動することで、端末のCtrl-CはRecorderの停止処理を起動し、Ingress側がブリッジを終了・回収できる。Writer が元の I/O Completion まで Lease を保持し、Coordinator が最終データと Journal を同期、Monitor が Loss Ledger を同期してから Summary を確定する。入力側 socket や DDS に残っていて Recorder がまだ観測していないメッセージは drain の保証範囲外。
 
 ## 時刻・連番・上流欠損
 
@@ -37,7 +37,7 @@ UDP は `recorder-udp-v1`、CAN は `recorder-socketcan-v1`。本文は**固定5
 | 40–55 | 16 | 宛先 IP octets。IPv4 は先頭4 byte | 予約 |
 | 56〜 | 可変 | Datagram本文（0 byteも可）または Zstd frame | データ本文。RTR の要求長はDLCに保存 |
 
-UDP は `recvmsg` の pktinfo と `MSG_TRUNC` を使う。CAN は Linux CAN_RAW、FD とエラーフレームの受信は設定で選択し、Interface名を Channel に保存する。独立の `tools/decode_live.py` は Rust の Codec を使わず、Payload とメタデータを復元し、CAN の candump 風テキストも出力する。
+UDP は `recvmsg` の pktinfo と `MSG_TRUNC` を使う。CAN は Linux CAN_RAW、FD とエラーフレームの受信は設定で選択し、Interface名を Channel に保存する。独立の `tools/decode_live.py` は Rust の Codec を使わず、Payload とメタデータを復元する。CAN の表示では ERR、RTR、BRS/ESI、Classical CANの拡張DLCを反映する。[SocketCAN ABI](https://docs.kernel.org/networking/can.html) · [can-utilsの表示仕様](https://github.com/linux-can/can-utils/blob/master/lib.c)
 
 ## Transform の拡張境界
 

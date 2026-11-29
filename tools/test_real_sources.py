@@ -36,6 +36,7 @@ def main():
     can = None
     can_expected = []
     ros = None
+    recording_seconds = args.seconds
     if args.mode in ("udp", "mixed"):
         for port_mode in ("identity", "zstd"):
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as reserve:
@@ -63,21 +64,26 @@ def main():
         from rclpy.serialization import serialize_message
         from sensor_msgs.msg import Image
         from std_msgs.msg import String
-        rclpy.init()
+        rclpy.init(args=[])
         ros = rclpy.create_node(f"writer_e2e_{os.getpid()}")
-        text = ros.create_publisher(String, "/record_test/text", 10)
-        image = ros.create_publisher(Image, "/record_test/image", 10)
+        prefix = f"/record_test/run_{os.getpid()}"
+        text = ros.create_publisher(String, f"{prefix}/text", 10)
+        image = ros.create_publisher(Image, f"{prefix}/image", 10)
         bridge = Path(__file__).with_name("ros2_raw_bridge.py").resolve()
+        # Allow DDS discovery to finish before using the requested input window.
+        recording_seconds += 20
         for name, kind in (("text", "std_msgs/msg/String"), ("image", "sensor_msgs/msg/Image")):
-            topic = f"/record_test/{name}"
+            topic = f"{prefix}/{name}"
             parts.append(f'[[sources]]\nid="ros-{name}"\nkind="ros2"\ntopic="{topic}"\n'
                          f'message_type="{kind}"\nqos="reliable"\nmax_payload_bytes={4259840 if name == "image" else 65536}\nbridge={json.dumps(str(bridge))}\n')
             expected[topic] = []
     config.write_text("\n".join(parts))
     argv = [str(binary), "record-live", "--config", str(config), "--output", str(data),
-            "--duration-sec", str(args.seconds)]
+            "--duration-sec", str(recording_seconds)]
     start = time.monotonic()
-    with (args.out / "record.log").open("w") as log, subprocess.Popen(argv, stdout=log, stderr=subprocess.STDOUT) as process:
+    with (args.out / "record.log").open("w") as log, subprocess.Popen(
+        argv, stdout=log, stderr=subprocess.STDOUT, start_new_session=True
+    ) as process:
         try:
             limit = time.monotonic() + 40
             while not data.exists() or (ros and not (text.get_subscription_count() and image.get_subscription_count())):
@@ -111,7 +117,7 @@ def main():
                         ))
                     for wire, payload, fields in variants:
                         can.send(wire)
-                        can_expected.append(fields)
+                        can_expected.append(dict(eff=False, rtr=False, error=False, brs=False, esi=False) | fields)
                         expected["/socketcan/can"].append(payload)
                 if ros and i % 10 == 0:
                     a = String(data=f"payload-{i}")
@@ -129,13 +135,16 @@ def main():
                 time.sleep(.1)
                 if process.poll() is not None:
                     raise RuntimeError("recorder exited before SIGINT")
-                process.send_signal(signal.SIGINT)
-            if process.wait(timeout=args.seconds + 20):
+                os.killpg(process.pid, signal.SIGINT)
+            if process.wait(timeout=recording_seconds + 20):
                 raise RuntimeError("recording failed; inspect record.log")
         finally:
             if process.poll() is None:
                 process.terminate()
                 process.wait(timeout=10)
+            if ros:
+                ros.destroy_node()
+                rclpy.shutdown()
     commands = ["verify-live"]
     if data.stat().st_size <= 128 * 1024 * 1024:
         commands.append("recover")
@@ -145,9 +154,18 @@ def main():
     if "recover" in commands:
         assert not json.loads((args.out / "recover.json").read_text())["recovery_needed"]
     actual = {key: [] for key in expected}
-    for info, payload in messages(data):
+    channels = set()
+    last_log_time = {}
+
+    def check_channel(topic, schema):
+        assert topic in expected and topic not in channels, (topic, schema["name"])
+        channels.add(topic)
+
+    for info, payload in messages(data, on_channel=check_channel):
         topic = info["topic"]
         index = len(actual[topic])
+        assert info["log_time"] >= last_log_time.get(topic, int(info["channel"]["session_epoch"]))
+        last_log_time[topic] = info["log_time"]
         if topic.startswith("/udp/"):
             sender, port = udp[topic.endswith("zstd")]
             assert info["source"] == info["destination"] == "127.0.0.1"
@@ -160,7 +178,8 @@ def main():
             assert info["interface_index"] == socket.if_nametoindex(args.interface)
             assert info["channel"]["interface"] == args.interface
             assert all(info[k] == v for k, v in can_expected[index].items()), info
-            assert candump(info, payload)
+            assert info["original_size"] == len(payload)
+            assert candump(info, payload).split()[1] == args.interface
         else:
             assert info["sequence"] == index and info["encoding"] == "cdr"
             assert info["channel"]["qos"] == "reliable"
@@ -172,9 +191,16 @@ def main():
             else:
                 assert info["schema"]["name"] == "std_msgs/msg/String"
         actual[topic].append(payload)
+    assert channels == set(expected), channels
     assert actual == expected, {topic: (len(actual[topic]), len(values)) for topic, values in expected.items()}
     verified = json.loads((args.out / "verify-live.json").read_text())
-    assert verified["known_loss"] == len(udp)
+    assert verified == dict(ok=True, committed=sum(map(len, expected.values())),
+                            known_loss=len(udp), source_count=len(expected))
+    losses = [json.loads(line) for line in (args.out / "run-loss.jsonl").read_text().splitlines()]
+    assert sorted((event["stream"], event["start"], event["end"], event["layer"],
+                   event["reason"], event["accepted"]) for event in losses) == [
+        (stream, 0, 1, "source", "datagram_truncated", False) for stream in range(len(udp))
+    ], losses
     report = json.loads((args.out / "run-summary.json").read_text())
     assert report["all_resources_returned"] and report["loss_log_synced"]
     assert report["writer"]["final_sync"] and report["durability"]["journal_synced"]

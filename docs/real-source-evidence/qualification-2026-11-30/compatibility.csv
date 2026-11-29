@@ -1,0 +1,3 @@
+case,status,schema_encoding,committed,known_loss,ok,source_count
+master_schema_with_streaming_verifier,PASS,recorder-binary-v1,400,2,True,2
+embedded_schema_with_master_verifier,PASS,recorder-binary-layout-json-v1,400,2,True,2

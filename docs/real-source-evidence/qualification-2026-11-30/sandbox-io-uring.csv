@@ -1,0 +1,5 @@
+mode,status,writer,reason,log,sigint,committed,known_loss,source_count,queue_peak,cpu_ns,peak_rss_bytes,mcap_bytes,wall_seconds
+udp,SKIP,io-uring,io_uring_setup: errno=1 (Operation not permitted); loopback UDP unavailable: [Errno 1] Operation not permitted,,,,,,,,,,
+can,SKIP,io-uring,io_uring_setup: errno=1 (Operation not permitted); CAN FD unavailable on vcan0: [Errno 1] Operation not permitted,,,,,,,,,,
+ros,SKIP,io-uring,io_uring_setup: errno=1 (Operation not permitted); ModuleNotFoundError: No module named 'rclpy',,,,,,,,,,
+mixed,SKIP,io-uring,io_uring_setup: errno=1 (Operation not permitted); loopback UDP unavailable: [Errno 1] Operation not permitted; CAN FD unavailable on vcan0: [Errno 1] Operation not permitted; ModuleNotFoundError: No module named 'rclpy',,,,,,,,,,

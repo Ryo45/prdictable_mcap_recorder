@@ -1,5 +1,6 @@
 use std::io::{ErrorKind, Read};
 use std::os::fd::AsRawFd;
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -30,6 +31,8 @@ impl Ros {
         let mut child = Command::new("python3")
             .arg(helper)
             .args([topic, kind, qos, &max.to_string()])
+            // Ingress owns the bridge lifetime, including a terminal Ctrl-C.
+            .process_group(0)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .spawn()
