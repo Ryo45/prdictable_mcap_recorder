@@ -1,0 +1,38 @@
+[
+  {
+    "status": "PASS",
+    "mode": "udp",
+    "writer": "io-uring",
+    "sigint": true,
+    "verified": {
+      "committed": 400,
+      "known_loss": 2,
+      "ok": true,
+      "source_count": 2
+    },
+    "queue_peak": 2,
+    "cpu_ns": 37082733,
+    "peak_rss_bytes": 5988352,
+    "mcap_bytes": 58307,
+    "sources": {
+      "/udp/udp-identity": 200,
+      "/udp/udp-zstd": 200
+    },
+    "wall_seconds": 2.2794990092515945
+  },
+  {
+    "mode": "can",
+    "status": "SKIP",
+    "reason": "CAN FD unavailable on vcan0: [Errno 19] No such device"
+  },
+  {
+    "mode": "ros",
+    "status": "SKIP",
+    "reason": "ModuleNotFoundError: No module named 'rclpy'"
+  },
+  {
+    "mode": "mixed",
+    "status": "SKIP",
+    "reason": "CAN FD unavailable on vcan0: [Errno 19] No such device; ModuleNotFoundError: No module named 'rclpy'"
+  }
+]

@@ -58,6 +58,8 @@ python3 -B tools/run_real_source_validation.py --interface vcan0 \
 
 UDP は identity/Zstd の100 Hz送信と空 Datagram、過大 Datagram を照合する。CAN は Classical の len8 DLC、RTR、ERR、CAN FD の EFF/BRS/ESI と Payload を確認する。ROS 2 は String と小さい Image に加え、1、2、4 MiB の Image を送り、生 CDR、Schema と依存型、QoS を照合する。混在試験は単一 MCAP で Source ごとの連番と内容を検証し、SIGINT 後の最終同期とバッファ返却を確認する。複数 Source の間で全 Source 共通の物理到着順は仮定しない。`--writer io-uring` で利用可能な io_uring を選べる。
 
+出力先に `results.json` と `results.csv` を保存する。JSON には Source 別件数、CSV には試験ごとの PASS・FAIL・SKIP、環境理由、確定件数、既知欠損が入る。`--require-all` で SKIP があった場合も両形式を保存して終了コード1を返す。
+
 ## ストリーミング Verifier と Schema
 
 ```sh
@@ -65,7 +67,7 @@ python3 -B tools/test_streaming_live.py --out target/live-streaming-qualificatio
 python3 -B tools/decode_live.py target/live-real-qualification/udp/run.mcap --schemas
 ```
 
-Fixture スイートは、旧／新 UDP と CAN の同一 Payload 復元、CRCとPayloadの破損、宣言された Transform と本文の不一致、Schema改変、Journal の CRC改変／メンバー欠損、重複連番・申告なしの穴・不整合な欠損、順不同の正しい欠損を検査する。8 MiB と272 MiB に近い2ファイルはメッセージサイズをともに1 MiBとしてピーク RSS を比較する。`/usr/bin/time` を利用。Fixture はディスク上に独立に生成した試験データで、DDS や NVMe の耐障害性を評価するものではない。
+Fixture スイートは、旧／新 UDP と CAN の同一 Payload 復元、CRCとPayloadの破損、宣言された Transform と本文の不一致、Schema改変、Journal の CRC改変／メンバー欠損、重複連番・申告なしの穴・不整合な欠損、順不同の正しい欠損を検査する。8 MiB と272 MiB に近い2ファイルはメッセージサイズをともに1 MiBとしてピーク RSS を比較する。`/usr/bin/time` を利用する。ケース名、ファイルサイズ、ピーク RSS は `results.json` と `results.csv` に保存する。Fixture はディスク上に独立に生成した試験データで、DDS や NVMe の耐障害性は評価対象外。
 
 ## 今回の実行結果
 
@@ -83,6 +85,8 @@ Fixture スイートは、旧／新 UDP と CAN の同一 Payload 復元、CRC�
 | 3系統の実混在 | SKIP | vcan と ROS 2 が両方必要 |
 
 272 MiB相当（285,221,448 byte、1 MiB × 272件）の Verifier ピーク RSS は **5,420 KiB**。8 MiB相当（8,389,200 byte）は **5,620 KiB**。アドレス空間割当やOS差があるため、200 KiBの逆転自体に意味を持たせていない。この比較で入力ファイル総容量に比例した RSS 増加は観測しなかった。
+
+成果コミット `4229f59` の再検証でも Rust 68テストと Fixture 17ケースが通過した。ピーク RSS は8 MiB相当で5,436 KiB、272 MiB相当で5,364 KiB。ホスト上の Sync と io_uring は各400件を確定し、意図的な切詰め2件、SIGINT、最終同期、独立照合を確認した。サンドボックスのネイティブ試験はすべてSKIPで、厳格モードは結果を保存して終了コード1を返した。ホストの実CAN・実ROS 2・実混在も上表と同じ理由でSKIP。[再検証の JSON と CSV](real-source-evidence/practical/recheck)
 
 ### 既存 Mock の軽量比較
 

@@ -1,0 +1,5 @@
+mode,status,writer,reason,log,sigint,committed,known_loss,source_count,queue_peak,cpu_ns,peak_rss_bytes,mcap_bytes,wall_seconds
+udp,PASS,io-uring,,,True,400,2,2,2,37082733,5988352,58307,2.2794990092515945
+can,SKIP,io-uring,CAN FD unavailable on vcan0: [Errno 19] No such device,,,,,,,,,,
+ros,SKIP,io-uring,ModuleNotFoundError: No module named 'rclpy',,,,,,,,,,
+mixed,SKIP,io-uring,CAN FD unavailable on vcan0: [Errno 19] No such device; ModuleNotFoundError: No module named 'rclpy',,,,,,,,,,

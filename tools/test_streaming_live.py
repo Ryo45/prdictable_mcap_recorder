@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Generate independent live-format fixtures and exercise the streaming verifier."""
 import argparse
+import csv
 import json
 from pathlib import Path
 import shutil
@@ -185,12 +186,19 @@ def main():
             path, _ = fixture(args.out / name, range(count), payload_bytes=MIB, group_size=16)
             rss = path.with_suffix(".rss")
             assert verify(binary, path, rss=rss)["committed"] == count
-            measurements.append(dict(bytes=path.stat().st_size, peak_rss_kib=int(rss.read_text())))
+            measurements.append(dict(case=name, bytes=path.stat().st_size,
+                                     peak_rss_kib=int(rss.read_text())))
             cases.append(name)
         assert measurements[-1]["bytes"] >= 256 * MIB
         assert measurements[-1]["peak_rss_kib"] <= measurements[0]["peak_rss_kib"] + 16 * 1024
     result = dict(status="PASS", cases=cases, measurements=measurements)
     (args.out / "results.json").write_text(json.dumps(result, indent=2) + "\n")
+    sizes = {measurement["case"]: measurement for measurement in measurements}
+    with (args.out / "results.csv").open("x", newline="") as output:
+        writer = csv.DictWriter(output, fieldnames=("case", "status", "bytes", "peak_rss_kib"))
+        writer.writeheader()
+        for case in cases:
+            writer.writerow(dict(case=case, status="PASS") | sizes.get(case, {}))
     print(json.dumps(result))
 
 

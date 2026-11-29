@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run available native source tests and record PASS, FAIL or SKIP for each."""
 import argparse
+import csv
 import json
 from pathlib import Path
 import socket
@@ -76,6 +77,15 @@ def main():
         else:
             rows.append(json.loads((case / "e2e.json").read_text()))
     (args.out / "results.json").write_text(json.dumps(rows, indent=2) + "\n")
+    fields = ("mode", "status", "writer", "reason", "log", "sigint", "committed",
+              "known_loss", "source_count", "queue_peak", "cpu_ns", "peak_rss_bytes",
+              "mcap_bytes", "wall_seconds")
+    with (args.out / "results.csv").open("x", newline="") as output:
+        writer = csv.DictWriter(output, fieldnames=fields)
+        writer.writeheader()
+        for row in rows:
+            measurements = row | row.get("verified", {}) | {"writer": args.writer}
+            writer.writerow({field: measurements.get(field) for field in fields})
     for row in rows:
         print(row["mode"], row["status"], row.get("reason", ""))
     return int(any(row["status"] == "FAIL" or (args.require_all and row["status"] == "SKIP") for row in rows))

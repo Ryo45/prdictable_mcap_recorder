@@ -1,0 +1,22 @@
+[
+  {
+    "mode": "udp",
+    "status": "SKIP",
+    "reason": "loopback UDP unavailable: [Errno 1] Operation not permitted"
+  },
+  {
+    "mode": "can",
+    "status": "SKIP",
+    "reason": "CAN FD unavailable on vcan0: [Errno 1] Operation not permitted"
+  },
+  {
+    "mode": "ros",
+    "status": "SKIP",
+    "reason": "ModuleNotFoundError: No module named 'rclpy'"
+  },
+  {
+    "mode": "mixed",
+    "status": "SKIP",
+    "reason": "loopback UDP unavailable: [Errno 1] Operation not permitted; CAN FD unavailable on vcan0: [Errno 1] Operation not permitted; ModuleNotFoundError: No module named 'rclpy'"
+  }
+]

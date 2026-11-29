@@ -1,0 +1,5 @@
+mode,status,writer,reason,log,sigint,committed,known_loss,source_count,queue_peak,cpu_ns,peak_rss_bytes,mcap_bytes,wall_seconds
+udp,PASS,sync,,,True,400,2,2,2,27657808,5885952,58307,2.2818912006914616
+can,SKIP,sync,CAN FD unavailable on vcan0: [Errno 19] No such device,,,,,,,,,,
+ros,SKIP,sync,ModuleNotFoundError: No module named 'rclpy',,,,,,,,,,
+mixed,SKIP,sync,CAN FD unavailable on vcan0: [Errno 19] No such device; ModuleNotFoundError: No module named 'rclpy',,,,,,,,,,
