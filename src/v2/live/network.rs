@@ -296,3 +296,39 @@ fn classical_dlc_and_fd_flags_are_preserved() {
         }
     ));
 }
+
+#[cfg(test)]
+#[test]
+fn can_raw_identity_and_remote_dlc_survive_normalization() {
+    let mut raw = [0_u8; 72];
+    let mut bytes = [0; 64];
+    raw[..4].copy_from_slice(&0xc000_1234_u32.to_ne_bytes());
+    raw[4] = 8;
+    raw[7] = 13;
+    let received = parse_can(&raw, 16, 11, true, &mut bytes).unwrap();
+    assert_eq!(received.length, 0);
+    assert!(matches!(
+        received.metadata,
+        Metadata::Can {
+            id: 0xc000_1234,
+            interface: 11,
+            dlc: 13,
+            fd: false,
+            flags: 0
+        }
+    ));
+    raw[..4].copy_from_slice(&0x2000_0004_u32.to_ne_bytes());
+    raw[7] = 0;
+    let received = parse_can(&raw, 16, 11, true, &mut bytes).unwrap();
+    assert_eq!(received.length, 8);
+    assert!(matches!(
+        received.metadata,
+        Metadata::Can {
+            id: 0x2000_0004,
+            interface: 11,
+            dlc: 8,
+            fd: false,
+            flags: 0
+        }
+    ));
+}

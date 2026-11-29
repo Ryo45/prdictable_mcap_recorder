@@ -15,7 +15,9 @@ def send(data, stamp):
 send(b"string data\n", 0)
 send(b"x", 0)
 send(b"\x00\x01\x00\x00\x03\x00\x00\x00hi\x00", 42)
-time.sleep(3)
+length = (4 << 20) - 8
+send(b"\x00\x01\x00\x00" + struct.pack("<I", length) + b"v" * (length - 1) + b"\0", 43)
+time.sleep(4)
 "#,
     )
     .unwrap();
@@ -32,7 +34,8 @@ kind="ros2"
 topic="/fixture/text"
 message_type="std_msgs/msg/String"
 bridge="bridge.py"
-max_payload_bytes=1024
+max_payload_bytes=4194304
+buffers=4
 "#,
     )
     .unwrap();
@@ -50,7 +53,7 @@ max_payload_bytes=1024
         "--output",
         "run.mcap",
         "--duration-sec",
-        "1",
+        "2",
     ]);
     assert!(result.status.success(), "{result:?}");
     let bytes = fs::read(root.join("run.mcap")).unwrap();
@@ -58,7 +61,16 @@ max_payload_bytes=1024
         .unwrap()
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
-    assert_eq!(messages.len(), 1);
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[1].sequence, 2);
+    assert_eq!(messages[1].publish_time, 43);
+    assert_eq!(messages[1].data.len(), 4 << 20);
+    assert!(
+        messages[1].data[8..(4 << 20) - 1]
+            .iter()
+            .all(|byte| *byte == b'v')
+    );
+    assert_eq!(messages[1].data[(4 << 20) - 1], 0);
     assert_eq!(messages[0].sequence, 1);
     assert!(
         fs::read_to_string(root.join("run-loss.jsonl"))

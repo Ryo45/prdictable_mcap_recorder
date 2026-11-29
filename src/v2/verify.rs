@@ -1,3 +1,5 @@
+pub(super) mod commit;
+
 use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::Path;
@@ -7,9 +9,10 @@ use mcap::records::{MessageHeader, Record, op};
 use mcap::sans_io::linear_reader::{LinearReadEvent, LinearReader, LinearReaderOptions};
 use serde::{Deserialize, Serialize};
 
+use self::commit::{CommitScan, read_line};
 use super::arrival::{Schedule, schedules};
 use super::config::WriterMode;
-use super::integrity::{CommitLine, Layer, Loss, Reason, Span};
+use super::integrity::{Layer, Loss, Reason, Span};
 use super::layout::{encoding, metadata, schema, topic};
 use super::record::{Core, VERSION, commit_path};
 use crate::config::{VerifyArgs, VerifyCli};
@@ -154,7 +157,15 @@ fn check(args: &VerifyArgs, commit_path: &Path) -> Result<Report> {
         ..Report::default()
     };
     let mut sets: Vec<_> = schedules.iter().map(|_| Sets::default()).collect();
-    match CommitScan::new(commit_path, &core, &schedules) {
+    let source_bounds: Vec<_> = schedules.iter().map(|schedule| schedule.expected).collect();
+    let require_crc = core.settings.sources.iter().any(|s| !s.kind.is_synthetic());
+    match CommitScan::new(
+        commit_path,
+        &source_bounds,
+        core.settings.record.commit_messages as u64,
+        require_crc,
+        4096,
+    ) {
         Ok(mut commits) => {
             if let Err(error) = read_mcap(
                 &args.input,
@@ -256,195 +267,6 @@ fn open(path: &Path) -> Result<BufReader<File>> {
         64 * 1024,
         File::open(path).with_context(|| format!("open {}", path.display()))?,
     ))
-}
-
-fn read_line<T: for<'a> Deserialize<'a>>(
-    input: &mut impl BufRead,
-    buffer: &mut Vec<u8>,
-) -> Result<Option<T>> {
-    buffer.clear();
-    if input.take(4097).read_until(b'\n', buffer)? == 0 {
-        return Ok(None);
-    }
-    ensure!(
-        buffer.len() <= 4096 && buffer.ends_with(b"\n"),
-        "invalid or truncated JSONL line"
-    );
-    Ok(Some(serde_json::from_slice(buffer)?))
-}
-
-struct DeclaredGroup {
-    end: u64,
-    count: u64,
-    matched: u64,
-    prefix_crc32: Option<u32>,
-    ranges: Vec<Ranges>,
-}
-
-struct CommitScan<'a> {
-    file: BufReader<File>,
-    buffer: Vec<u8>,
-    lookahead: Option<CommitLine>,
-    current: Option<DeclaredGroup>,
-    schedules: &'a [Schedule],
-    max_messages: u64,
-    require_prefix_crc: bool,
-    groups: u64,
-    last_end: u64,
-    last_sync: u64,
-    final_group: bool,
-}
-
-impl<'a> CommitScan<'a> {
-    fn new(path: &Path, core: &Core, schedules: &'a [Schedule]) -> Result<Self> {
-        let mut scan = Self {
-            file: open(path)?,
-            buffer: Vec::with_capacity(512),
-            lookahead: None,
-            current: None,
-            schedules,
-            max_messages: core.settings.record.commit_messages as u64,
-            require_prefix_crc: core.settings.sources.iter().any(|s| !s.kind.is_synthetic()),
-            groups: 0,
-            last_end: 0,
-            last_sync: 0,
-            final_group: false,
-        };
-        scan.load()?;
-        Ok(scan)
-    }
-
-    fn start_record(&mut self, start: u64, end: u64, crc: &crc32fast::Hasher) -> Result<()> {
-        while let Some(group) = &self.current {
-            if start < group.end {
-                break;
-            }
-            ensure!(
-                group
-                    .prefix_crc32
-                    .is_none_or(|expected| expected == crc.clone().finalize()),
-                "commit prefix CRC mismatch"
-            );
-            self.load()?;
-        }
-        if let Some(group) = &self.current {
-            ensure!(end <= group.end, "commit offset splits an MCAP record");
-        }
-        Ok(())
-    }
-
-    fn load(&mut self) -> Result<()> {
-        if let Some(group) = &self.current {
-            ensure!(
-                group.matched == group.count,
-                "commit group member count disagrees with MCAP"
-            );
-        }
-        let header = match self.lookahead.take() {
-            Some(header) => Some(header),
-            None => read_line(&mut self.file, &mut self.buffer)?,
-        };
-        let Some(header) = header else {
-            self.current = None;
-            return Ok(());
-        };
-        let CommitLine::Group {
-            group_id,
-            start_offset,
-            end_offset,
-            message_count,
-            synced_at_ns,
-            finalized,
-            prefix_crc32,
-        } = header
-        else {
-            bail!("commit group header is missing");
-        };
-        ensure!(
-            !self.require_prefix_crc || prefix_crc32.is_some(),
-            "missing commit prefix CRC"
-        );
-        ensure!(
-            !self.final_group
-                && group_id == self.groups
-                && start_offset == self.last_end
-                && end_offset > start_offset
-                && synced_at_ns >= self.last_sync
-                && message_count <= self.max_messages
-                && (message_count != 0 || finalized),
-            "invalid commit group ID, offset, count or timing"
-        );
-        let mut ranges: Vec<_> = self.schedules.iter().map(|_| Ranges::default()).collect();
-        let mut declared = 0_u64;
-        loop {
-            let entry: Option<CommitLine> = read_line(&mut self.file, &mut self.buffer)?;
-            match entry {
-                Some(CommitLine::Frames {
-                    group_id: entry_id,
-                    span,
-                }) => {
-                    ensure!(
-                        entry_id == group_id,
-                        "frame span references a different commit group"
-                    );
-                    let index = check_span(span, self.schedules)?;
-                    ensure!(
-                        ranges[index].insert(span.start, span.end) == 0,
-                        "duplicate commit membership in group"
-                    );
-                    declared = declared
-                        .checked_add(span.count())
-                        .context("commit frame count overflow")?;
-                    ensure!(
-                        declared <= message_count,
-                        "commit spans exceed the group message count"
-                    );
-                }
-                other => {
-                    self.lookahead = other;
-                    break;
-                }
-            }
-        }
-        ensure!(
-            declared == message_count,
-            "commit span count is inconsistent"
-        );
-        self.current = Some(DeclaredGroup {
-            end: end_offset,
-            count: message_count,
-            matched: 0,
-            prefix_crc32,
-            ranges,
-        });
-        self.groups += 1;
-        self.last_end = end_offset;
-        self.last_sync = synced_at_ns;
-        self.final_group = finalized;
-        Ok(())
-    }
-
-    fn frame(&mut self, stream: usize, sequence: u64) -> Result<bool> {
-        if let Some(group) = &mut self.current {
-            ensure!(
-                group.ranges[stream].contains(sequence),
-                "MCAP message is absent from its committed group"
-            );
-            group.matched += 1;
-            Ok(true)
-        } else {
-            Ok(false)
-        }
-    }
-
-    fn finish(&mut self, position: u64, crc: &crc32fast::Hasher) -> Result<()> {
-        self.start_record(position, position, crc)?;
-        ensure!(
-            self.current.is_none() && self.final_group && self.last_end == position,
-            "commit ledger does not cover the finalized MCAP file"
-        );
-        Ok(())
-    }
 }
 
 fn read_mcap(
@@ -689,7 +511,7 @@ fn read_losses(
 ) -> Result<()> {
     let mut input = open(path)?;
     let mut line = Vec::with_capacity(512);
-    while let Some(loss) = read_line::<Loss>(&mut input, &mut line)? {
+    while let Some(loss) = read_line::<Loss>(&mut input, &mut line, 4096)? {
         let index = check_span(loss.span, schedules)?;
         ensure!(
             loss.reason.valid(loss.layer, loss.accepted)

@@ -11,6 +11,8 @@ use crate::v2::{
     layout::MESSAGE_HEADER_BYTES,
 };
 
+pub(super) const MAX_COMMIT_MESSAGES: usize = 65_536;
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct InputConfig {
@@ -219,7 +221,7 @@ impl LiveConfig {
             matches!(r.writer, WriterMode::Sync | WriterMode::IoUring)
                 && (1..=256).contains(&r.in_flight)
                 && (1..=65536).contains(&r.queue_capacity)
-                && (1..=65536).contains(&r.commit_messages)
+                && (1..=MAX_COMMIT_MESSAGES).contains(&r.commit_messages)
                 && r.commit_bytes > 0
                 && (1..=3_600_000).contains(&r.commit_interval_ms)
                 && (1..=60_000).contains(&r.metrics_interval_ms)

@@ -1,0 +1,129 @@
+{
+  "codec": "recorder-udp-v1",
+  "version": 1,
+  "integer_endianness": "little",
+  "header": {
+    "size": 56,
+    "fields": [
+      {
+        "name": "codec_version",
+        "offset": 0,
+        "size": 1,
+        "type": "u8",
+        "meaning": "Envelope version, must be 1",
+        "const": 1
+      },
+      {
+        "name": "transform_id",
+        "offset": 1,
+        "size": 1,
+        "type": "u8",
+        "meaning": "Transform of the trailing bytes",
+        "values": {
+          "0": "identity",
+          "1": "zstd"
+        }
+      },
+      {
+        "name": "source_address_family",
+        "offset": 2,
+        "size": 1,
+        "type": "u8",
+        "meaning": "Sender address family",
+        "values": {
+          "4": "IPv4",
+          "6": "IPv6"
+        }
+      },
+      {
+        "name": "destination_address_family",
+        "offset": 3,
+        "size": 1,
+        "type": "u8",
+        "meaning": "Local destination address family",
+        "values": {
+          "0": "unavailable",
+          "4": "IPv4",
+          "6": "IPv6"
+        }
+      },
+      {
+        "name": "original_payload_size",
+        "offset": 4,
+        "size": 4,
+        "type": "u32",
+        "meaning": "Number of effective bytes before transform and the exact expected decoded length. Excludes envelope and padding."
+      },
+      {
+        "name": "interface_index",
+        "offset": 8,
+        "size": 4,
+        "type": "u32",
+        "meaning": "Linux receive interface index; zero means unavailable"
+      },
+      {
+        "name": "source_port",
+        "offset": 12,
+        "size": 2,
+        "type": "u16",
+        "meaning": "UDP sender port"
+      },
+      {
+        "name": "destination_port",
+        "offset": 14,
+        "size": 2,
+        "type": "u16",
+        "meaning": "Local bound UDP port"
+      },
+      {
+        "name": "source_scope_id",
+        "offset": 16,
+        "size": 4,
+        "type": "u32",
+        "meaning": "IPv6 sender scope ID; zero for IPv4 or unknown"
+      },
+      {
+        "name": "reserved",
+        "offset": 20,
+        "size": 4,
+        "type": "bytes",
+        "meaning": "Writer fills with zero; reader ignores"
+      },
+      {
+        "name": "source_address",
+        "offset": 24,
+        "size": 16,
+        "type": "bytes",
+        "meaning": "Raw address octets in network order. For IPv4 use first four bytes; remaining bytes are zero."
+      },
+      {
+        "name": "destination_address",
+        "offset": 40,
+        "size": 16,
+        "type": "bytes",
+        "meaning": "Raw address octets as for source_address. All zero when destination_address_family is zero."
+      }
+    ]
+  },
+  "payload": {
+    "offset": 56,
+    "length": "remaining MCAP Message.data bytes",
+    "meaning": "One complete UDP datagram, including empty datagrams."
+  },
+  "transforms": {
+    "0": {
+      "name": "identity",
+      "decode": "Use payload bytes verbatim; byte count must equal original_payload_size."
+    },
+    "1": {
+      "name": "zstd",
+      "format": "RFC 8878 Zstandard frame",
+      "writer_level": 1,
+      "decode": "Decompress payload with an output bound of original_payload_size and require an exact length match; no dictionary."
+    }
+  },
+  "time": {
+    "log_time": "MCAP Message.log_time: recorder receive time on Unix nanoseconds.",
+    "publish_time": "MCAP Message.publish_time: receive-time fallback for this codec."
+  }
+}

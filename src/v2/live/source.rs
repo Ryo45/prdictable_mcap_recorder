@@ -56,8 +56,8 @@ pub(super) fn open(
             ChannelRegistration {
                 topic: format!("/udp/{}", source.id),
                 schema_name: "recorder.UdpDatagramV1".into(),
-                schema_encoding: "recorder-binary-v1".into(),
-                schema: b"recorder-udp-v1; see real-source-architecture.md".to_vec(),
+                schema_encoding: codec::BINARY_SCHEMA_ENCODING.into(),
+                schema: codec::UDP_SCHEMA.to_vec(),
                 encoding: codec::UDP_ENCODING.into(),
                 metadata,
             },
@@ -73,8 +73,8 @@ pub(super) fn open(
                 ChannelRegistration {
                     topic: format!("/socketcan/{}", source.id),
                     schema_name: "recorder.SocketCanV1".into(),
-                    schema_encoding: "recorder-binary-v1".into(),
-                    schema: b"recorder-socketcan-v1; see real-source-architecture.md".to_vec(),
+                    schema_encoding: codec::BINARY_SCHEMA_ENCODING.into(),
+                    schema: codec::CAN_SCHEMA.to_vec(),
                     encoding: codec::CAN_ENCODING.into(),
                     metadata,
                 },

@@ -121,20 +121,26 @@ impl Ingress<'_> {
                 metadata: receipt.metadata,
                 payload: &scratch[..receipt.length],
             };
-            let size =
-                match codec::encode(record, source.transform, &mut transform, lease.bytes_mut()) {
-                    Ok(size) => size,
-                    Err(_) => {
-                        ledger.loss(
-                            Span::frame(id),
-                            now,
-                            Layer::Source,
-                            Reason::TransformFailure,
-                            false,
-                        );
-                        continue;
-                    }
-                };
+            let output = lease.bytes_mut();
+            let capacity = output.len();
+            let encoded =
+                codec::write_envelope(&record, source.transform, output).and_then(|body| {
+                    let header_len = capacity - body.len();
+                    Ok(header_len + transform.apply(record.payload, body)?)
+                });
+            let size = match encoded {
+                Ok(size) => size,
+                Err(_) => {
+                    ledger.loss(
+                        Span::frame(id),
+                        now,
+                        Layer::Source,
+                        Reason::TransformFailure,
+                        false,
+                    );
+                    continue;
+                }
+            };
             let wire = (size + MESSAGE_HEADER_BYTES) as u64;
             if self
                 .remaining_wire_bytes

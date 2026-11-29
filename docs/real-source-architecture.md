@@ -1,6 +1,6 @@
 # 実入力 Recorder
 
-基点は master `5491984`。実入力は `record-live`、検証は `verify-live`、バッファと出力の見積りは `plan-live`。固定周期の Mock と live は別の入力経路を使い、Writer、Queue、Owned Lease、Durability Coordinator、CRC、Commit Journal、Loss Ledger は共有する。1つの live config に UDP・ROS 2・SocketCAN を並べると、1つの非チャンク・非圧縮 MCAP に出力する。live と Mock の同一ファイルへの混在は今回の構成に含まれない。
+本節は実入力対応と検証基盤の構成を記述する。実入力は `record-live`、検証は `verify-live`、バッファと出力の見積りは `plan-live`。固定周期の Mock と live は別の入力経路を使い、Writer、Queue、Owned Lease、Durability Coordinator、CRC、Commit Journal、Loss Ledger は共有する。1つの live config に UDP・ROS 2・SocketCAN を並べると、1つの非チャンク・非圧縮 MCAP に出力する。live と Mock の同一ファイルへの混在は今回の構成に含まれない。
 
 ## 責務と所有権
 
@@ -22,7 +22,7 @@ UDP の `SO_RXQ_OVFL` は、カーネルが後続の受信に付与したソケ�
 
 MCAP プロファイルは `predictable-recorder-live-v1`。ROS 2 Channel は `cdr` と `ros2msg` Schema を持ち、本文がそのまま CDR となる。ROS Bridge は静的に指定した Topic 型を解決し、インストールされた `.msg` と依存型を収集してから起動確認を返す。型や定義が不足する場合は MCAP ファイルを作成しない。QoS は `sensor-data`（ROS既定の sensor data）または `reliable`（keep-last 10）。ネイティブ SDK を Rust のビルド条件から分離するため、別プロセスの [rclpy raw subscription](https://raw.githubusercontent.com/ros2/rclpy/jazzy/rclpy/rclpy/node.py) を採用した。型定義とフレームは上限付き pipe を通り、フレーム先頭の12 byteは little endian の長さ u32 と [Middleware の送信時刻 u64](https://raw.githubusercontent.com/ros2/rclpy/jazzy/rclpy/src/rclpy/subscription.cpp)。ROS bag 用 profile は付与しない。[MCAP Encoding Registry](https://mcap.dev/spec/registry#ros2msg)
 
-UDP は `recorder-udp-v1`、CAN は `recorder-socketcan-v1`。本文は**固定56 byteヘッダー＋可変長本文**。数値は little endian。未使用 byte は0。Transform は0=identity、1=Zstd level 1。MCAP Channel にも方式、バージョン、最大入力サイズを記録する。
+UDP は `recorder-udp-v1`、CAN は `recorder-socketcan-v1`。本文は**固定56 byteヘッダー＋可変長本文**。数値は little endian。未使用 byte は0。Transform は0=identity、1=Zstd level 1。MCAP Channel にも方式、バージョン、最大入力サイズを記録する。Schema の Encoding は `recorder-binary-layout-json-v1`。Schema Data に codec 名、版、ヘッダー内の各フィールドの位置・長さ・型、数値のエンディアン、ビット定義、予約領域、本文の復元方法を JSON で埋め込む。旧 `recorder-binary-v1` の UDP/CAN Schema も同じ v1 ワイヤー形式で検証できる。埋め込み仕様は [UDP](../src/v2/live/schemas/recorder-udp-v1.json) と [SocketCAN](../src/v2/live/schemas/recorder-socketcan-v1.json)。独立 Decoder では `--schemas` で取り出せる。
 
 | Offset | 長さ | 共通・UDP | CAN |
 |---|---:|---|---|
@@ -39,8 +39,18 @@ UDP は `recorder-udp-v1`、CAN は `recorder-socketcan-v1`。本文は**固定5
 
 UDP は `recvmsg` の pktinfo と `MSG_TRUNC` を使う。CAN は Linux CAN_RAW、FD とエラーフレームの受信は設定で選択し、Interface名を Channel に保存する。独立の `tools/decode_live.py` は Rust の Codec を使わず、Payload とメタデータを復元し、CAN の candump 風テキストも出力する。
 
-## 永続化と検証
+## Transform の拡張境界
 
-`verify-live` は独立の MCAP 読取りと Codec 復元、Data Section CRC、Prefix CRC、グループ境界、成功フレーム集合、Loss Ledger と Source 別の観測範囲を照合する。センサが送信した内容との比較は E2E ドライバーが別に実行する。Recovery は live profile に対しても確定済み prefix を検査する。両コマンドの現在の全体スキャンは **128 MiBかつ262,144メッセージ以下**。大容量録画の独立整合性検証と ROS bag ツール互換の資格試験は別途必要。
+Source Backend は変換を知らず、受信 scratch と受信メタデータを Ingress に渡す。Ingress は生の受信 bytes とメタデータを1件の入力として扱う。Codec が元サイズ・版・Transform ID 付きの Envelope と出力スライスを決め、Transform がその本文領域へ直接書き込む。Encoder 側の実装は byte slice と出力容量だけを受け取る。ROS 2 の identity では CDR 本文全体が出力領域。出力 Lease は変換と Envelope の準備が完了してから Writer Queue に移り、元の I/O Completion で返却される。
+
+将来非同期化する場合は、この Ingress 内の処理境界を有界の投入／完了経路へ置き換える。受信 scratch は次の受信で上書きされるため、非同期処理へ移す時は入力用の Owned Buffer を確保し、最後の参照が完了するまで保持する。完了メタデータで結果の形式・バージョン・元サイズを返し、Source 内の順序を確定してから Codec と Writer Queue に進める。停止時は新規投入を閉じ、変換を drain し、成功・失敗を台帳へ集計してから Writer を閉じる。現在の変換は受信スレッド内の有界な同期処理。
+
+## 永続化とストリーミング検証
+
+`verify-live` は MCAP の CRC を逐次計算し、ファイル上の実レコード境界を現在の Commit Group と照合する。区切りごとの Prefix CRC、確定フレーム集合、全体の Data Section/尾部、最終同期のサマリーを検査する。旧 Fixture Verifier と Commit Journal の読み取りを共有する。生 CDR と identity は読み取ったレコード内で検証し、Zstd は元サイズを上限に1件ずつ復元する。メッセージの全件一覧を保持しない。
+
+Loss Ledger は Source 内でも順不同になり得る。最初に行単位で読み、欠損を Source 別ビット領域へ登録する。同一ビットの二重登録や、MCAP の連番が欠損ビットと交わる場合を拒否する。録画された連番の昇順、観測範囲内の値、合計件数を突き合わせることで、申告されていない穴も検出する。ビット領域は匿名の疎な一時ファイルに置き、欠損があるときだけ作る。`TMPDIR` が利用できて一時領域に余裕があることが必要。論理上の領域は観測連番8件あたり1 byteにページ丸めを加えたサイズ。ディスクの実使用量は欠損が触れたページとファイルシステムに依存する。録画 Source ごとの読取りキャッシュは4 KiB。
+
+検証のメモリ上限は、登録済み Schema、最大レコードと展開サイズ、Source 数、現在の Commit Group（最大65,536件）に依存する。MCAP 総サイズやメッセージ総数の128 MiB／262,144件制限は `verify-live` から外した。Recovery は破損・途中終了ファイルに対する別の機能で、従来の **128 MiB・262,144メッセージ**の上限を適用する。
 
 [実行と検証結果](real-source-e2e.md)

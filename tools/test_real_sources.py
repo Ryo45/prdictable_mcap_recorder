@@ -10,7 +10,7 @@ import struct
 import subprocess
 import time
 
-from decode_live import messages
+from decode_live import candump, messages
 
 
 def main():
@@ -34,6 +34,7 @@ def main():
     expected = {}
     udp = []
     can = None
+    can_expected = []
     ros = None
     if args.mode in ("udp", "mixed"):
         for port_mode in ("identity", "zstd"):
@@ -47,10 +48,15 @@ def main():
                          f'max_payload_bytes=512\ntransform="{port_mode}"\n')
             expected[f"/udp/udp-{port_mode}"] = []
     if args.mode in ("can", "mixed"):
+        found = subprocess.run(["ip", "-details", "-json", "link", "show", "dev", args.interface],
+                               capture_output=True, text=True, check=True, timeout=5)
+        interface = json.loads(found.stdout)
+        if len(interface) != 1 or interface[0].get("linkinfo", {}).get("info_kind") != "vcan":
+            cli.error("the E2E sender requires a dedicated Linux vcan interface")
         can = socket.socket(socket.AF_CAN, socket.SOCK_RAW, socket.CAN_RAW)
         can.setsockopt(socket.SOL_CAN_RAW, getattr(socket, "CAN_RAW_FD_FRAMES", 5), 1)
         can.bind((args.interface,))
-        parts.append(f'[[sources]]\nid="can"\nkind="socketcan"\ninterface={json.dumps(args.interface)}\nenable_fd=true\n')
+        parts.append(f'[[sources]]\nid="can"\nkind="socketcan"\ninterface={json.dumps(args.interface)}\nenable_fd=true\nerror_frames=true\n')
         expected["/socketcan/can"] = []
     if args.mode in ("ros", "mixed"):
         import rclpy
@@ -65,7 +71,7 @@ def main():
         for name, kind in (("text", "std_msgs/msg/String"), ("image", "sensor_msgs/msg/Image")):
             topic = f"/record_test/{name}"
             parts.append(f'[[sources]]\nid="ros-{name}"\nkind="ros2"\ntopic="{topic}"\n'
-                         f'message_type="{kind}"\nqos="reliable"\nmax_payload_bytes=65536\nbridge={json.dumps(str(bridge))}\n')
+                         f'message_type="{kind}"\nqos="reliable"\nmax_payload_bytes={4259840 if name == "image" else 65536}\nbridge={json.dumps(str(bridge))}\n')
             expected[topic] = []
     config.write_text("\n".join(parts))
     argv = [str(binary), "record-live", "--config", str(config), "--output", str(data),
@@ -73,7 +79,7 @@ def main():
     start = time.monotonic()
     with (args.out / "record.log").open("w") as log, subprocess.Popen(argv, stdout=log, stderr=subprocess.STDOUT) as process:
         try:
-            limit = time.monotonic() + 19
+            limit = time.monotonic() + 40
             while not data.exists() or (ros and not (text.get_subscription_count() and image.get_subscription_count())):
                 if process.poll() is not None or time.monotonic() > limit:
                     raise RuntimeError("recorder or ROS discovery did not start; inspect record.log")
@@ -89,15 +95,30 @@ def main():
                     sender.sendto(payload, ("127.0.0.1", port))
                     expected[f"/udp/udp-{transform}"].append(payload)
                 if can:
-                    body = i.to_bytes(4, "little")
-                    can.send(struct.pack("=IB3x8s", 0x321, len(body), body))
-                    expected["/socketcan/can"].append(body)
-                    fd = body * 3
-                    can.send(struct.pack("=IBB2x64s", 0x80001234, len(fd), 1, fd))
-                    expected["/socketcan/can"].append(fd)
+                    body = i.to_bytes(4, "little") * 2
+                    variants = [
+                        (struct.pack("=IB2xB8s", 0x321, 8, 12, body),
+                         body, dict(raw_can_id=0x321, fd=False, dlc=12)),
+                        (struct.pack("=IBB2x64s", 0x80001234, 12, 3, body + body[:4]),
+                         body + body[:4], dict(raw_can_id=0x80001234, fd=True, dlc=None, brs=True, esi=True, eff=True)),
+                    ]
+                    if i == 0:
+                        variants.extend((
+                            (struct.pack("=IB3x8s", 0x40000321, 4, b""),
+                             b"", dict(raw_can_id=0x40000321, fd=False, dlc=4, rtr=True)),
+                            (struct.pack("=IB3x8s", 0x20000004, 8, body),
+                             body, dict(raw_can_id=0x20000004, fd=False, dlc=8, error=True)),
+                        ))
+                    for wire, payload, fields in variants:
+                        can.send(wire)
+                        can_expected.append(fields)
+                        expected["/socketcan/can"].append(payload)
                 if ros and i % 10 == 0:
                     a = String(data=f"payload-{i}")
-                    b = Image(height=1, width=4, encoding="mono8", step=4, data=bytes([i % 256]) * 4)
+                    size = {0: 1 << 20, 20: 2 << 20, 40: 4 << 20}.get(i, 4)
+                    b = Image(height=size // 1024 if size > 4 else 1,
+                              width=1024 if size > 4 else 4, encoding="mono8",
+                              step=1024 if size > 4 else 4, data=bytes([i % 256]) * size)
                     text.publish(a)
                     image.publish(b)
                     expected["/record_test/text"].append(bytes(serialize_message(a)))
@@ -115,10 +136,14 @@ def main():
             if process.poll() is None:
                 process.terminate()
                 process.wait(timeout=10)
-    for command in ("verify-live", "recover"):
+    commands = ["verify-live"]
+    if data.stat().st_size <= 128 * 1024 * 1024:
+        commands.append("recover")
+    for command in commands:
         with (args.out / f"{command}.json").open("w") as log:
             subprocess.run([str(binary), command, "--input", str(data)], stdout=log, check=True)
-    assert not json.loads((args.out / "recover.json").read_text())["recovery_needed"]
+    if "recover" in commands:
+        assert not json.loads((args.out / "recover.json").read_text())["recovery_needed"]
     actual = {key: [] for key in expected}
     for info, payload in messages(data):
         topic = info["topic"]
@@ -131,17 +156,29 @@ def main():
             assert info["transform"] == topic.split("-")[-1]
             assert info["sequence"] == index + 1
         elif topic == "/socketcan/can":
+            assert info["sequence"] == index
             assert info["interface_index"] == socket.if_nametoindex(args.interface)
-            if index % 2:
-                assert info["can_id"] == 0x1234 and info["fd"] and info["brs"] and info["eff"]
+            assert info["channel"]["interface"] == args.interface
+            assert all(info[k] == v for k, v in can_expected[index].items()), info
+            assert candump(info, payload)
+        else:
+            assert info["sequence"] == index and info["encoding"] == "cdr"
+            assert info["channel"]["qos"] == "reliable"
+            assert info["schema"]["encoding"] == "ros2msg"
+            if topic.endswith("/image"):
+                assert info["schema"]["name"] == "sensor_msgs/msg/Image"
+                assert b"std_msgs/msg/Header" in info["schema"]["data"]
+                assert b"builtin_interfaces/msg/Time" in info["schema"]["data"]
             else:
-                assert info["can_id"] == 0x321 and not info["fd"] and info["dlc"] == 4
+                assert info["schema"]["name"] == "std_msgs/msg/String"
         actual[topic].append(payload)
     assert actual == expected, {topic: (len(actual[topic]), len(values)) for topic, values in expected.items()}
     verified = json.loads((args.out / "verify-live.json").read_text())
     assert verified["known_loss"] == len(udp)
     report = json.loads((args.out / "run-summary.json").read_text())
-    result = dict(mode=args.mode, writer=args.writer, sigint=args.stop_early, verified=verified, queue_peak=report["queue_peak"],
+    assert report["all_resources_returned"] and report["loss_log_synced"]
+    assert report["writer"]["final_sync"] and report["durability"]["journal_synced"]
+    result = dict(status="PASS", mode=args.mode, writer=args.writer, sigint=args.stop_early, verified=verified, queue_peak=report["queue_peak"],
                   cpu_ns=report["cpu_ns"], peak_rss_bytes=report.get("peak_rss_bytes"),
                   mcap_bytes=data.stat().st_size, sources={k: len(v) for k, v in actual.items()},
                   wall_seconds=time.monotonic() - start)

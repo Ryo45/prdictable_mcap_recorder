@@ -46,30 +46,58 @@ target/release/recorder record-live --config configs/live-mixed.toml \
   --duration-sec 12 --output target/live-mixed.mcap
 ```
 
-## 検証結果
+## ホストで一括検証
 
-Linux 7.0.0-30-generic。native UDP と io_uring は、ソケット作成を制限する Codex サンドボックスの外で実行した。Rust の fmt、clippy、67テストが SDK なしで通過。回帰には V1/V2/V3、Mock Async、Barrier/Overlap、EIO、ENOSPC、Journal障害、SIGKILL、Recovery を含む。
+ROS 2 の環境 setup と専用 vcan（FD 用 MTU 72）が使えるホストで実行する。権限やネットワーク設定の変更はスクリプトの外で行う。既定は実行可能なモードを実行し、環境不足は `SKIP` とする。`--require-all` は混在を含む全試験の成功を要求する。
 
-| 試験 | 結果 |
-|---|---|
-| 実 UDP + sync、2 Channel | 100＋100件・Payload とアドレス/ポート/Interface一致。意図した切詰め2件のみ。独立 Python Decoder、Rust Verifier、Recovery 合格 |
-| 実 UDP + io_uring、2 Channel | 同じく200件＋意図した切詰め2件。独立 Decoder、Verifier、Recovery 合格 |
-| 実 UDP + SIGINT | 200件を drain・最終同期し、意図した切詰め2件を照合。Verifier と Recovery 合格 |
-| ROS raw Bridge の手前のIPC fixture | CDRバイト列と送信時刻、汎用 Rust MCAP Reader、CRC改変拒否、Recovery、Schema起動失敗/受信エラー分類、圧縮設定拒否を検証 |
-| SocketCAN ABI fixture | Classical DLC と FDの長さ／FDフラグの単体テスト合格 |
-| vcan の実受信 | **未検証**。対象 Interface が存在せず、独立したネットワーク名前空間は権限で拒否された |
-| ROS 2 String / Image の実 Middleware、3系統混在 | **未検証**。この環境に ROS 2 がない。混在試験の送信・照合コマンドは提供 |
-| ROS 2 標準 bag ツール、実 CAN 車載バス、電源断 | **未検証** |
+```sh
+cargo build --release --locked
+python3 -B tools/run_real_source_validation.py --interface vcan0 \
+  --out target/live-real-qualification --require-all
+```
 
-3秒の UDP 試験は両 Writer とも最大キュー2、MCAP 25,678 bytes。プロセス CPU は sync 約33 ms、io_uring 約37 ms、両方のピーク RSS は約5.7 MiB。この小入力から高帯域時の性能は導かない。カーネルの受信キュー溢れカウンタは未観測。切詰めの分類は実データで確認した。
+UDP は identity/Zstd の100 Hz送信と空 Datagram、過大 Datagram を照合する。CAN は Classical の len8 DLC、RTR、ERR、CAN FD の EFF/BRS/ESI と Payload を確認する。ROS 2 は String と小さい Image に加え、1、2、4 MiB の Image を送り、生 CDR、Schema と依存型、QoS を照合する。混在試験は単一 MCAP で Source ごとの連番と内容を検証し、SIGINT 後の最終同期とバッファ返却を確認する。複数 Source の間で全 Source 共通の物理到着順は仮定しない。`--writer io-uring` で利用可能な io_uring を選べる。
+
+## ストリーミング Verifier と Schema
+
+```sh
+python3 -B tools/test_streaming_live.py --out target/live-streaming-qualification
+python3 -B tools/decode_live.py target/live-real-qualification/udp/run.mcap --schemas
+```
+
+Fixture スイートは、旧／新 UDP と CAN の同一 Payload 復元、CRCとPayloadの破損、宣言された Transform と本文の不一致、Schema改変、Journal の CRC改変／メンバー欠損、重複連番・申告なしの穴・不整合な欠損、順不同の正しい欠損を検査する。8 MiB と272 MiB に近い2ファイルはメッセージサイズをともに1 MiBとしてピーク RSS を比較する。`/usr/bin/time` を利用。Fixture はディスク上に独立に生成した試験データで、DDS や NVMe の耐障害性を評価するものではない。
+
+## 今回の実行結果
+
+基点は GitHub master `f753d7d`。Linux 7.0.0-30-generic。サンドボックスでは UDP ソケット、CAN ソケット、io_uring に権限制限がある。ホストで必要な許可を得て既存設定のまま実行した。フォーマット、Clippy、Rust **68テスト**が通過。
+
+| 試験 | ステータス | 根拠 |
+|---|---|---|
+| 実 UDP・Sync | PASS | 200＋200件、空／可変長／元 Payload、送受信メタデータと意図した2件の切詰めを照合。SIGINT、最終同期、独立 Reader/Verifier、Recovery 合格 |
+| 実 UDP・io_uring | PASS | 同じ400件と切詰め2件を照合。SIGINT と全 Lease の返却を確認 |
+| SocketCAN ABI Fixture | PASS | Classical DLC、RTR と ERR、FD 長とフラグの正規化 |
+| ROS Bridge Fixture | PASS | CDR と時刻、4 MiBの pipe フレーム、壊れた Payload の拒否、Schema handshake 障害、Recovery |
+| ストリーミング Fixture | PASS | 17ケース。前回取得した旧形式の UDP 実録画も互換性確認 |
+| vcan 実入力 | SKIP | ホストに `vcan0` がない |
+| 実 ROS 2 String / Image | SKIP | ホストに `rclpy` がない |
+| 3系統の実混在 | SKIP | vcan と ROS 2 が両方必要 |
+
+272 MiB相当（285,221,448 byte、1 MiB × 272件）の Verifier ピーク RSS は **5,420 KiB**。8 MiB相当（8,389,200 byte）は **5,620 KiB**。アドレス空間割当やOS差があるため、200 KiBの逆転自体に意味を持たせていない。この比較で入力ファイル総容量に比例した RSS 増加は観測しなかった。
 
 ### 既存 Mock の軽量比較
 
-master と今回のビルドを同一 NVMe、CPU 0–7、2系統×1 MiB、各3反復で比較した。通常ペースの帯域中央値は **1.017 → 1.016 GB/s**、Queue最大は双方13、欠損0。短時間過負荷は **1.432 → 1.416 GB/s**、Queue最大63→64、追加ビルドの1試行で3件の申告済み欠損。全試行が独立 Verifier 合格、Unknown 0。過負荷域で無退行を確認したとは扱わない。トレースなしの小標本なので差の原因は特定していない。
+同一 NVMe、CPU 0–7、2系統×1 MiB、各3反復。録画帯域は最終同期までの中央値。
+
+| 入力 | 基点 → 変更後 GB/s | 最大 Queue | 既知欠損 / Unknown |
+|---|---:|---:|---:|
+| 通常ペース | 1.0157 → 1.0156 | 12 → 12 | 0 / 0 |
+| 0.09秒の高ペース | 1.4561 → 1.3958 | 57 → 61 | 0 / 0 |
+
+高ペース中央値は約4.1%低く、短時間の3反復から原因を特定していない。全12試行が独立 Verifier に合格。SSD の持続性能とバーストの無退行は未確認。
 
 ```sh
-python3 -B tools/bench_durability.py --before /path/to/master/recorder \
+python3 -B tools/bench_durability.py --before /path/to/f753d7d/recorder \
   --recorder target/release/recorder --out target/mock-live-regression
 ```
 
-[入力と形式の仕様](real-source-architecture.md) · [機械可読の実測結果](real-source-evidence)
+[入力と形式の仕様](real-source-architecture.md) · [今回の実測結果](real-source-evidence/practical) · [過去の実測結果](real-source-evidence)

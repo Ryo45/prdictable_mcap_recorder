@@ -1,0 +1,2303 @@
+{
+  "environment": {
+    "affinity": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7
+    ],
+    "free_bytes": 88116043776,
+    "output_cap": 6442450944,
+    "nvme": "KIOXIA-EXCERIA PLUS G3 SSD",
+    "firmware": "ELFA01.2",
+    "mount": "TARGET                                                SOURCE                                                                FSTYPE OPTIONS\n/home/ryo/development/ros2_tools/predictable_recorder /dev/nvme1n1p2[/home/ryo/development/ros2_tools/predictable_recorder] ext4   rw,nosuid,nodev,relatime\n",
+    "before_sha256": "9e6ab43c34558854a0e73f40aa405e670783e42907d6dd5119d984146f051d1a",
+    "recorder_sha256": "e1b971c69dbfcb376637b7c3995ef67a47ccc784aa9cd710850054bb74d902ae"
+  },
+  "rows": [
+    {
+      "mode": "before",
+      "backend": "sync",
+      "rate": "paced",
+      "trial": 1,
+      "command": [
+        "$BASELINE_RECORDER",
+        "record",
+        "--config",
+        "$OUTPUT/paced-1-before/config.toml",
+        "--output",
+        "$OUTPUT/paced-1-before/run.mcap",
+        "--duration-sec",
+        "0.18",
+        "--allow-unverified"
+      ],
+      "config": {
+        "record": {
+          "policy": "deadline-aware",
+          "copy_scheduling": "global",
+          "writer": "sync",
+          "queue_capacity": 64,
+          "memory_budget_bytes": 268435456,
+          "max_output_bytes": 209715200,
+          "commit_interval_ms": 80,
+          "commit_bytes": 16777216,
+          "commit_messages": 16,
+          "metrics_interval_ms": 5,
+          "seed": 101
+        },
+        "sources": [
+          {
+            "id": "camera_0",
+            "kind": "mock_v4l2",
+            "model": "fixed-deadline",
+            "frame_bytes": 1048576,
+            "fps": 500,
+            "phase_us": 0,
+            "dma_buffers": 64,
+            "max_hold_ms": 100,
+            "return_delay_us": 200
+          },
+          {
+            "id": "camera_1",
+            "kind": "mock_v4l2",
+            "model": "fixed-deadline",
+            "frame_bytes": 1048576,
+            "fps": 500,
+            "phase_us": 1000,
+            "dma_buffers": 64,
+            "max_hold_ms": 100,
+            "return_delay_us": 200
+          }
+        ],
+        "spill": [
+          {
+            "frame_bytes": 1048576,
+            "buffers": 32
+          }
+        ]
+      },
+      "input_Bps": 1048263396.2078798,
+      "durable_Bps": 1015051837.8382995,
+      "data_sync_only_Bps": 1019420098.1370124,
+      "session_cpu_s_per_gib": 0.7602585770666668,
+      "writer_cpu_s_per_gib": 0.30719136995555557,
+      "committed_frames": 180,
+      "verified": true,
+      "recovery_verified": null,
+      "legacy_verified": null,
+      "loss": 0,
+      "unknown": 0,
+      "corrupt": 0,
+      "copy_bytes": 0,
+      "queue_peak": 12,
+      "inflight_peak": 1,
+      "deadlines": 0,
+      "ack_delay": [
+        {
+          "count": 90,
+          "max": 200000,
+          "mean": 200000.0,
+          "min": 200000,
+          "p50": 200000,
+          "p95": 200000,
+          "p99": 200000,
+          "p99_9": 200000
+        },
+        {
+          "count": 90,
+          "max": 200000,
+          "mean": 200000.0,
+          "min": 200000,
+          "p50": 200000,
+          "p95": 200000,
+          "p99": 200000,
+          "p99_9": 200000
+        }
+      ],
+      "acquire_to_ack": [
+        {
+          "count": 90,
+          "max": 12277558,
+          "mean": 3594035.888888889,
+          "min": 384526,
+          "p50": 2359295,
+          "p95": 11010047,
+          "p99": 12277558,
+          "p99_9": 12277558
+        },
+        {
+          "count": 90,
+          "max": 11509589,
+          "mean": 3113714.288888889,
+          "min": 383291,
+          "p50": 1441791,
+          "p95": 9961471,
+          "p99": 11509589,
+          "p99_9": 11509589
+        }
+      ],
+      "lease_drop_ns": 47349,
+      "finalized": true,
+      "journal_synced": true,
+      "loss_synced": true,
+      "data_sync": {
+        "count": 12,
+        "max": 11665944,
+        "mean": 6514919.333333333,
+        "min": 2189894,
+        "p50": 6291455,
+        "p95": 11665944,
+        "p99": 11665944,
+        "p99_9": 11665944
+      },
+      "durability": {
+        "backpressure_ns": 0,
+        "barrier_ns": 87864647,
+        "completions_during_sync": 0,
+        "data_sync_overlap_ns": 0,
+        "data_syncs": 12,
+        "final_data_synced": true,
+        "final_drain_ns": 25,
+        "group_confirmation": {
+          "count": 12,
+          "max": 12464642,
+          "mean": 7321637.833333333,
+          "min": 2981023,
+          "p50": 7340031,
+          "p95": 12464642,
+          "p99": 12464642,
+          "p99_9": 12464642
+        },
+        "journal": {
+          "failures": 0,
+          "flush_ns": 157666,
+          "rollback_failed": false,
+          "sync_ns": 9463869,
+          "write_ns": 15541
+        },
+        "journal_groups_written": 12,
+        "journal_synced": true,
+        "journal_syncs": 12,
+        "journal_wait_ns": 9678385,
+        "max_uncertain_bytes": 16777712,
+        "pending_peak": 1,
+        "sync_failures": 0,
+        "worker_cpu_ns": 0,
+        "worker_failures": 0
+      },
+      "max_uncertain_bytes": 16777712,
+      "barrier_ns": 87864647,
+      "pending_peak": 1,
+      "backpressure_ns": 0,
+      "overlap_ns": 0,
+      "journal_sync_ns": 9463869,
+      "ssd_before": {
+        "time_ns": 7875684844095812,
+        "temperature_c": 26.85,
+        "disk_written_bytes": 2175339512832,
+        "disk_io_busy_ms": 42467872
+      },
+      "ssd_after": {
+        "time_ns": 7875685210817260,
+        "temperature_c": 26.85,
+        "disk_written_bytes": 2175529157632,
+        "disk_io_busy_ms": 42467955
+      },
+      "disk_written_bytes": 189644800
+    },
+    {
+      "mode": "barrier",
+      "backend": "sync",
+      "rate": "paced",
+      "trial": 1,
+      "command": [
+        "$CANDIDATE_RECORDER",
+        "record",
+        "--config",
+        "$OUTPUT/paced-1-barrier/config.toml",
+        "--output",
+        "$OUTPUT/paced-1-barrier/run.mcap",
+        "--duration-sec",
+        "0.18",
+        "--allow-unverified"
+      ],
+      "config": {
+        "record": {
+          "policy": "deadline-aware",
+          "copy_scheduling": "global",
+          "writer": "sync",
+          "queue_capacity": 64,
+          "memory_budget_bytes": 268435456,
+          "max_output_bytes": 209715200,
+          "commit_interval_ms": 80,
+          "commit_bytes": 16777216,
+          "commit_messages": 16,
+          "metrics_interval_ms": 5,
+          "seed": 101
+        },
+        "sources": [
+          {
+            "id": "camera_0",
+            "kind": "mock_v4l2",
+            "model": "fixed-deadline",
+            "frame_bytes": 1048576,
+            "fps": 500,
+            "phase_us": 0,
+            "dma_buffers": 64,
+            "max_hold_ms": 100,
+            "return_delay_us": 200
+          },
+          {
+            "id": "camera_1",
+            "kind": "mock_v4l2",
+            "model": "fixed-deadline",
+            "frame_bytes": 1048576,
+            "fps": 500,
+            "phase_us": 1000,
+            "dma_buffers": 64,
+            "max_hold_ms": 100,
+            "return_delay_us": 200
+          }
+        ],
+        "spill": [
+          {
+            "frame_bytes": 1048576,
+            "buffers": 32
+          }
+        ]
+      },
+      "input_Bps": 1048259571.2011044,
+      "durable_Bps": 1016407586.4229959,
+      "data_sync_only_Bps": 1020713647.6087991,
+      "session_cpu_s_per_gib": 0.7326354318222223,
+      "writer_cpu_s_per_gib": 0.26695298844444443,
+      "committed_frames": 180,
+      "verified": true,
+      "recovery_verified": null,
+      "legacy_verified": true,
+      "loss": 0,
+      "unknown": 0,
+      "corrupt": 0,
+      "copy_bytes": 0,
+      "queue_peak": 12,
+      "inflight_peak": 1,
+      "deadlines": 0,
+      "ack_delay": [
+        {
+          "count": 90,
+          "max": 200000,
+          "mean": 200000.0,
+          "min": 200000,
+          "p50": 200000,
+          "p95": 200000,
+          "p99": 200000,
+          "p99_9": 200000
+        },
+        {
+          "count": 90,
+          "max": 200000,
+          "mean": 200000.0,
+          "min": 200000,
+          "p50": 200000,
+          "p95": 200000,
+          "p99": 200000,
+          "p99_9": 200000
+        }
+      ],
+      "acquire_to_ack": [
+        {
+          "count": 90,
+          "max": 11719156,
+          "mean": 3063067.2,
+          "min": 382374,
+          "p50": 1703935,
+          "p95": 9437183,
+          "p99": 11719156,
+          "p99_9": 11719156
+        },
+        {
+          "count": 90,
+          "max": 10879748,
+          "mean": 2649168.3,
+          "min": 397234,
+          "p50": 1015807,
+          "p95": 8912895,
+          "p99": 10879748,
+          "p99_9": 10879748
+        }
+      ],
+      "lease_drop_ns": 51328,
+      "finalized": true,
+      "journal_synced": true,
+      "loss_synced": true,
+      "data_sync": {
+        "count": 12,
+        "max": 11372580,
+        "mean": 6656259.666666667,
+        "min": 2210722,
+        "p50": 6291455,
+        "p95": 11372580,
+        "p99": 11372580,
+        "p99_9": 11372580
+      },
+      "durability": {
+        "backpressure_ns": 0,
+        "barrier_ns": 89475435,
+        "completions_during_sync": 0,
+        "data_sync_overlap_ns": 0,
+        "data_syncs": 12,
+        "final_data_synced": true,
+        "final_drain_ns": 26,
+        "group_confirmation": {
+          "count": 12,
+          "max": 12166107,
+          "mean": 7455943.833333333,
+          "min": 2990280,
+          "p50": 7077887,
+          "p95": 12166107,
+          "p99": 12166107,
+          "p99_9": 12166107
+        },
+        "journal": {
+          "failures": 0,
+          "flush_ns": 97544,
+          "rollback_failed": false,
+          "sync_ns": 9442463,
+          "write_ns": 14082
+        },
+        "journal_groups_written": 12,
+        "journal_synced": true,
+        "journal_syncs": 12,
+        "journal_wait_ns": 9594262,
+        "max_uncertain_bytes": 16777712,
+        "pending_peak": 1,
+        "sync_failures": 0,
+        "worker_cpu_ns": 0,
+        "worker_failures": 0
+      },
+      "max_uncertain_bytes": 16777712,
+      "barrier_ns": 89475435,
+      "pending_peak": 1,
+      "backpressure_ns": 0,
+      "overlap_ns": 0,
+      "journal_sync_ns": 9442463,
+      "ssd_before": {
+        "time_ns": 7875685328916418,
+        "temperature_c": 26.85,
+        "disk_written_bytes": 2175529157632,
+        "disk_io_busy_ms": 42468005
+      },
+      "ssd_after": {
+        "time_ns": 7875685696192641,
+        "temperature_c": 26.85,
+        "disk_written_bytes": 2175718589440,
+        "disk_io_busy_ms": 42468087
+      },
+      "disk_written_bytes": 189431808
+    },
+    {
+      "mode": "barrier",
+      "backend": "sync",
+      "rate": "paced",
+      "trial": 2,
+      "command": [
+        "$CANDIDATE_RECORDER",
+        "record",
+        "--config",
+        "$OUTPUT/paced-2-barrier/config.toml",
+        "--output",
+        "$OUTPUT/paced-2-barrier/run.mcap",
+        "--duration-sec",
+        "0.18",
+        "--allow-unverified"
+      ],
+      "config": {
+        "record": {
+          "policy": "deadline-aware",
+          "copy_scheduling": "global",
+          "writer": "sync",
+          "queue_capacity": 64,
+          "memory_budget_bytes": 268435456,
+          "max_output_bytes": 209715200,
+          "commit_interval_ms": 80,
+          "commit_bytes": 16777216,
+          "commit_messages": 16,
+          "metrics_interval_ms": 5,
+          "seed": 101
+        },
+        "sources": [
+          {
+            "id": "camera_0",
+            "kind": "mock_v4l2",
+            "model": "fixed-deadline",
+            "frame_bytes": 1048576,
+            "fps": 500,
+            "phase_us": 0,
+            "dma_buffers": 64,
+            "max_hold_ms": 100,
+            "return_delay_us": 200
+          },
+          {
+            "id": "camera_1",
+            "kind": "mock_v4l2",
+            "model": "fixed-deadline",
+            "frame_bytes": 1048576,
+            "fps": 500,
+            "phase_us": 1000,
+            "dma_buffers": 64,
+            "max_hold_ms": 100,
+            "return_delay_us": 200
+          }
+        ],
+        "spill": [
+          {
+            "frame_bytes": 1048576,
+            "buffers": 32
+          }
+        ]
+      },
+      "input_Bps": 1048259582.8449183,
+      "durable_Bps": 988292812.3290377,
+      "data_sync_only_Bps": 992378676.1592176,
+      "session_cpu_s_per_gib": 0.6786249728,
+      "writer_cpu_s_per_gib": 0.23164024604444444,
+      "committed_frames": 180,
+      "verified": true,
+      "recovery_verified": null,
+      "legacy_verified": true,
+      "loss": 0,
+      "unknown": 0,
+      "corrupt": 0,
+      "copy_bytes": 0,
+      "queue_peak": 7,
+      "inflight_peak": 1,
+      "deadlines": 0,
+      "ack_delay": [
+        {
+          "count": 90,
+          "max": 200000,
+          "mean": 200000.0,
+          "min": 200000,
+          "p50": 200000,
+          "p95": 200000,
+          "p99": 200000,
+          "p99_9": 200000
+        },
+        {
+          "count": 90,
+          "max": 200000,
+          "mean": 200000.0,
+          "min": 200000,
+          "p50": 200000,
+          "p95": 200000,
+          "p99": 200000,
+          "p99_9": 200000
+        }
+      ],
+      "acquire_to_ack": [
+        {
+          "count": 90,
+          "max": 11646005,
+          "mean": 2282220.988888889,
+          "min": 387316,
+          "p50": 655359,
+          "p95": 6815743,
+          "p99": 11646005,
+          "p99_9": 11646005
+        },
+        {
+          "count": 90,
+          "max": 10844624,
+          "mean": 1894628.2444444445,
+          "min": 381615,
+          "p50": 557055,
+          "p95": 6029311,
+          "p99": 10844624,
+          "p99_9": 10844624
+        }
+      ],
+      "lease_drop_ns": 51205,
+      "finalized": true,
+      "journal_synced": true,
+      "loss_synced": true,
+      "data_sync": {
+        "count": 12,
+        "max": 11289686,
+        "mean": 6264700.916666667,
+        "min": 2140589,
+        "p50": 6291455,
+        "p95": 11289686,
+        "p99": 11289686,
+        "p99_9": 11289686
+      },
+      "durability": {
+        "backpressure_ns": 0,
+        "barrier_ns": 84764120,
+        "completions_during_sync": 0,
+        "data_sync_overlap_ns": 0,
+        "data_syncs": 12,
+        "final_data_synced": true,
+        "final_drain_ns": 26,
+        "group_confirmation": {
+          "count": 12,
+          "max": 12085395,
+          "mean": 7063268.5,
+          "min": 2921897,
+          "p50": 7077887,
+          "p95": 12085395,
+          "p99": 12085395,
+          "p99_9": 12085395
+        },
+        "journal": {
+          "failures": 0,
+          "flush_ns": 95934,
+          "rollback_failed": false,
+          "sync_ns": 9439290,
+          "write_ns": 12406
+        },
+        "journal_groups_written": 12,
+        "journal_synced": true,
+        "journal_syncs": 12,
+        "journal_wait_ns": 9580544,
+        "max_uncertain_bytes": 16777712,
+        "pending_peak": 1,
+        "sync_failures": 0,
+        "worker_cpu_ns": 0,
+        "worker_failures": 0
+      },
+      "max_uncertain_bytes": 16777712,
+      "barrier_ns": 84764120,
+      "pending_peak": 1,
+      "backpressure_ns": 0,
+      "overlap_ns": 0,
+      "journal_sync_ns": 9439290,
+      "ssd_before": {
+        "time_ns": 7875685794523948,
+        "temperature_c": 26.85,
+        "disk_written_bytes": 2175718589440,
+        "disk_io_busy_ms": 42468124
+      },
+      "ssd_after": {
+        "time_ns": 7875686161126857,
+        "temperature_c": 26.85,
+        "disk_written_bytes": 2175908393984,
+        "disk_io_busy_ms": 42468210
+      },
+      "disk_written_bytes": 189804544
+    },
+    {
+      "mode": "before",
+      "backend": "sync",
+      "rate": "paced",
+      "trial": 2,
+      "command": [
+        "$BASELINE_RECORDER",
+        "record",
+        "--config",
+        "$OUTPUT/paced-2-before/config.toml",
+        "--output",
+        "$OUTPUT/paced-2-before/run.mcap",
+        "--duration-sec",
+        "0.18",
+        "--allow-unverified"
+      ],
+      "config": {
+        "record": {
+          "policy": "deadline-aware",
+          "copy_scheduling": "global",
+          "writer": "sync",
+          "queue_capacity": 64,
+          "memory_budget_bytes": 268435456,
+          "max_output_bytes": 209715200,
+          "commit_interval_ms": 80,
+          "commit_bytes": 16777216,
+          "commit_messages": 16,
+          "metrics_interval_ms": 5,
+          "seed": 101
+        },
+        "sources": [
+          {
+            "id": "camera_0",
+            "kind": "mock_v4l2",
+            "model": "fixed-deadline",
+            "frame_bytes": 1048576,
+            "fps": 500,
+            "phase_us": 0,
+            "dma_buffers": 64,
+            "max_hold_ms": 100,
+            "return_delay_us": 200
+          },
+          {
+            "id": "camera_1",
+            "kind": "mock_v4l2",
+            "model": "fixed-deadline",
+            "frame_bytes": 1048576,
+            "fps": 500,
+            "phase_us": 1000,
+            "dma_buffers": 64,
+            "max_hold_ms": 100,
+            "return_delay_us": 200
+          }
+        ],
+        "spill": [
+          {
+            "frame_bytes": 1048576,
+            "buffers": 32
+          }
+        ]
+      },
+      "input_Bps": 1048259070.5173521,
+      "durable_Bps": 1016693475.4146882,
+      "data_sync_only_Bps": 1021034965.8654011,
+      "session_cpu_s_per_gib": 0.6820326286222222,
+      "writer_cpu_s_per_gib": 0.2438343224888889,
+      "committed_frames": 180,
+      "verified": true,
+      "recovery_verified": null,
+      "legacy_verified": null,
+      "loss": 0,
+      "unknown": 0,
+      "corrupt": 0,
+      "copy_bytes": 0,
+      "queue_peak": 11,
+      "inflight_peak": 1,
+      "deadlines": 0,
+      "ack_delay": [
+        {
+          "count": 90,
+          "max": 200000,
+          "mean": 200000.0,
+          "min": 200000,
+          "p50": 200000,
+          "p95": 200000,
+          "p99": 200000,
+          "p99_9": 200000
+        },
+        {
+          "count": 90,
+          "max": 200000,
+          "mean": 200000.0,
+          "min": 200000,
+          "p50": 200000,
+          "p95": 200000,
+          "p99": 200000,
+          "p99_9": 200000
+        }
+      ],
+      "acquire_to_ack": [
+        {
+          "count": 90,
+          "max": 11208774,
+          "mean": 2516903.966666667,
+          "min": 385190,
+          "p50": 917503,
+          "p95": 6815743,
+          "p99": 11208774,
+          "p99_9": 11208774
+        },
+        {
+          "count": 90,
+          "max": 10415388,
+          "mean": 2120625.9777777777,
+          "min": 384357,
+          "p50": 720895,
+          "p95": 6291455,
+          "p99": 10415388,
+          "p99_9": 10415388
+        }
+      ],
+      "lease_drop_ns": 48461,
+      "finalized": true,
+      "journal_synced": true,
+      "loss_synced": true,
+      "data_sync": {
+        "count": 12,
+        "max": 10584272,
+        "mean": 6204967.666666667,
+        "min": 2130716,
+        "p50": 6291455,
+        "p95": 10584272,
+        "p99": 10584272,
+        "p99_9": 10584272
+      },
+      "durability": {
+        "backpressure_ns": 0,
+        "barrier_ns": 84062892,
+        "completions_during_sync": 0,
+        "data_sync_overlap_ns": 0,
+        "data_syncs": 12,
+        "final_data_synced": true,
+        "final_drain_ns": 26,
+        "group_confirmation": {
+          "count": 12,
+          "max": 11406337,
+          "mean": 7004811.75,
+          "min": 2914423,
+          "p50": 7077887,
+          "p95": 11406337,
+          "p99": 11406337,
+          "p99_9": 11406337
+        },
+        "journal": {
+          "failures": 0,
+          "flush_ns": 101295,
+          "rollback_failed": false,
+          "sync_ns": 9447618,
+          "write_ns": 13313
+        },
+        "journal_groups_written": 12,
+        "journal_synced": true,
+        "journal_syncs": 12,
+        "journal_wait_ns": 9595649,
+        "max_uncertain_bytes": 16777712,
+        "pending_peak": 1,
+        "sync_failures": 0,
+        "worker_cpu_ns": 0,
+        "worker_failures": 0
+      },
+      "max_uncertain_bytes": 16777712,
+      "barrier_ns": 84062892,
+      "pending_peak": 1,
+      "backpressure_ns": 0,
+      "overlap_ns": 0,
+      "journal_sync_ns": 9447618,
+      "ssd_before": {
+        "time_ns": 7875686259450622,
+        "temperature_c": 26.85,
+        "disk_written_bytes": 2175908393984,
+        "disk_io_busy_ms": 42468241
+      },
+      "ssd_after": {
+        "time_ns": 7875686626138916,
+        "temperature_c": 26.85,
+        "disk_written_bytes": 2176097793024,
+        "disk_io_busy_ms": 42468325
+      },
+      "disk_written_bytes": 189399040
+    },
+    {
+      "mode": "before",
+      "backend": "sync",
+      "rate": "paced",
+      "trial": 3,
+      "command": [
+        "$BASELINE_RECORDER",
+        "record",
+        "--config",
+        "$OUTPUT/paced-3-before/config.toml",
+        "--output",
+        "$OUTPUT/paced-3-before/run.mcap",
+        "--duration-sec",
+        "0.18",
+        "--allow-unverified"
+      ],
+      "config": {
+        "record": {
+          "policy": "deadline-aware",
+          "copy_scheduling": "global",
+          "writer": "sync",
+          "queue_capacity": 64,
+          "memory_budget_bytes": 268435456,
+          "max_output_bytes": 209715200,
+          "commit_interval_ms": 80,
+          "commit_bytes": 16777216,
+          "commit_messages": 16,
+          "metrics_interval_ms": 5,
+          "seed": 101
+        },
+        "sources": [
+          {
+            "id": "camera_0",
+            "kind": "mock_v4l2",
+            "model": "fixed-deadline",
+            "frame_bytes": 1048576,
+            "fps": 500,
+            "phase_us": 0,
+            "dma_buffers": 64,
+            "max_hold_ms": 100,
+            "return_delay_us": 200
+          },
+          {
+            "id": "camera_1",
+            "kind": "mock_v4l2",
+            "model": "fixed-deadline",
+            "frame_bytes": 1048576,
+            "fps": 500,
+            "phase_us": 1000,
+            "dma_buffers": 64,
+            "max_hold_ms": 100,
+            "return_delay_us": 200
+          }
+        ],
+        "spill": [
+          {
+            "frame_bytes": 1048576,
+            "buffers": 32
+          }
+        ]
+      },
+      "input_Bps": 1048259972.9128329,
+      "durable_Bps": 1015671346.1813307,
+      "data_sync_only_Bps": 1020001485.712308,
+      "session_cpu_s_per_gib": 0.7043667512888889,
+      "writer_cpu_s_per_gib": 0.25393171342222226,
+      "committed_frames": 180,
+      "verified": true,
+      "recovery_verified": null,
+      "legacy_verified": null,
+      "loss": 0,
+      "unknown": 0,
+      "corrupt": 0,
+      "copy_bytes": 0,
+      "queue_peak": 12,
+      "inflight_peak": 1,
+      "deadlines": 0,
+      "ack_delay": [
+        {
+          "count": 90,
+          "max": 200000,
+          "mean": 200000.0,
+          "min": 200000,
+          "p50": 200000,
+          "p95": 200000,
+          "p99": 200000,
+          "p99_9": 200000
+        },
+        {
+          "count": 90,
+          "max": 200000,
+          "mean": 200000.0,
+          "min": 200000,
+          "p50": 200000,
+          "p95": 200000,
+          "p99": 200000,
+          "p99_9": 200000
+        }
+      ],
+      "acquire_to_ack": [
+        {
+          "count": 90,
+          "max": 12192978,
+          "mean": 2989196.611111111,
+          "min": 389502,
+          "p50": 1703935,
+          "p95": 9437183,
+          "p99": 12192978,
+          "p99_9": 12192978
+        },
+        {
+          "count": 90,
+          "max": 11379874,
+          "mean": 2525560.0888888887,
+          "min": 386039,
+          "p50": 917503,
+          "p95": 8126463,
+          "p99": 11379874,
+          "p99_9": 11379874
+        }
+      ],
+      "lease_drop_ns": 48916,
+      "finalized": true,
+      "journal_synced": true,
+      "loss_synced": true,
+      "data_sync": {
+        "count": 12,
+        "max": 11789893,
+        "mean": 6784032.583333333,
+        "min": 2128828,
+        "p50": 6291455,
+        "p95": 11789893,
+        "p99": 11789893,
+        "p99_9": 11789893
+      },
+      "durability": {
+        "backpressure_ns": 0,
+        "barrier_ns": 91004333,
+        "completions_during_sync": 0,
+        "data_sync_overlap_ns": 0,
+        "data_syncs": 12,
+        "final_data_synced": true,
+        "final_drain_ns": 28,
+        "group_confirmation": {
+          "count": 12,
+          "max": 12588569,
+          "mean": 7583277.75,
+          "min": 2912739,
+          "p50": 7077887,
+          "p95": 12588569,
+          "p99": 12588569,
+          "p99_9": 12588569
+        },
+        "journal": {
+          "failures": 0,
+          "flush_ns": 94540,
+          "rollback_failed": false,
+          "sync_ns": 9444663,
+          "write_ns": 14853
+        },
+        "journal_groups_written": 12,
+        "journal_synced": true,
+        "journal_syncs": 12,
+        "journal_wait_ns": 9588315,
+        "max_uncertain_bytes": 16777712,
+        "pending_peak": 1,
+        "sync_failures": 0,
+        "worker_cpu_ns": 0,
+        "worker_failures": 0
+      },
+      "max_uncertain_bytes": 16777712,
+      "barrier_ns": 91004333,
+      "pending_peak": 1,
+      "backpressure_ns": 0,
+      "overlap_ns": 0,
+      "journal_sync_ns": 9444663,
+      "ssd_before": {
+        "time_ns": 7875686692871093,
+        "temperature_c": 26.85,
+        "disk_written_bytes": 2176097793024,
+        "disk_io_busy_ms": 42468351
+      },
+      "ssd_after": {
+        "time_ns": 7875687059518401,
+        "temperature_c": 26.85,
+        "disk_written_bytes": 2176287134720,
+        "disk_io_busy_ms": 42468444
+      },
+      "disk_written_bytes": 189341696
+    },
+    {
+      "mode": "barrier",
+      "backend": "sync",
+      "rate": "paced",
+      "trial": 3,
+      "command": [
+        "$CANDIDATE_RECORDER",
+        "record",
+        "--config",
+        "$OUTPUT/paced-3-barrier/config.toml",
+        "--output",
+        "$OUTPUT/paced-3-barrier/run.mcap",
+        "--duration-sec",
+        "0.18",
+        "--allow-unverified"
+      ],
+      "config": {
+        "record": {
+          "policy": "deadline-aware",
+          "copy_scheduling": "global",
+          "writer": "sync",
+          "queue_capacity": 64,
+          "memory_budget_bytes": 268435456,
+          "max_output_bytes": 209715200,
+          "commit_interval_ms": 80,
+          "commit_bytes": 16777216,
+          "commit_messages": 16,
+          "metrics_interval_ms": 5,
+          "seed": 101
+        },
+        "sources": [
+          {
+            "id": "camera_0",
+            "kind": "mock_v4l2",
+            "model": "fixed-deadline",
+            "frame_bytes": 1048576,
+            "fps": 500,
+            "phase_us": 0,
+            "dma_buffers": 64,
+            "max_hold_ms": 100,
+            "return_delay_us": 200
+          },
+          {
+            "id": "camera_1",
+            "kind": "mock_v4l2",
+            "model": "fixed-deadline",
+            "frame_bytes": 1048576,
+            "fps": 500,
+            "phase_us": 1000,
+            "dma_buffers": 64,
+            "max_hold_ms": 100,
+            "return_delay_us": 200
+          }
+        ],
+        "spill": [
+          {
+            "frame_bytes": 1048576,
+            "buffers": 32
+          }
+        ]
+      },
+      "input_Bps": 1048260194.1455104,
+      "durable_Bps": 1015600058.5328072,
+      "data_sync_only_Bps": 1019999049.3020335,
+      "session_cpu_s_per_gib": 0.6990520888888889,
+      "writer_cpu_s_per_gib": 0.2359226424888889,
+      "committed_frames": 180,
+      "verified": true,
+      "recovery_verified": null,
+      "legacy_verified": true,
+      "loss": 0,
+      "unknown": 0,
+      "corrupt": 0,
+      "copy_bytes": 0,
+      "queue_peak": 12,
+      "inflight_peak": 1,
+      "deadlines": 0,
+      "ack_delay": [
+        {
+          "count": 90,
+          "max": 200000,
+          "mean": 200000.0,
+          "min": 200000,
+          "p50": 200000,
+          "p95": 200000,
+          "p99": 200000,
+          "p99_9": 200000
+        },
+        {
+          "count": 90,
+          "max": 200000,
+          "mean": 200000.0,
+          "min": 200000,
+          "p50": 200000,
+          "p95": 200000,
+          "p99": 200000,
+          "p99_9": 200000
+        }
+      ],
+      "acquire_to_ack": [
+        {
+          "count": 90,
+          "max": 12254307,
+          "mean": 2831912.8666666667,
+          "min": 378268,
+          "p50": 1376255,
+          "p95": 9437183,
+          "p99": 12254307,
+          "p99_9": 12254307
+        },
+        {
+          "count": 90,
+          "max": 11428281,
+          "mean": 2384137.488888889,
+          "min": 377077,
+          "p50": 753663,
+          "p95": 8388607,
+          "p99": 11428281,
+          "p99_9": 11428281
+        }
+      ],
+      "lease_drop_ns": 48885,
+      "finalized": true,
+      "journal_synced": true,
+      "loss_synced": true,
+      "data_sync": {
+        "count": 12,
+        "max": 11907826,
+        "mean": 6630994.666666667,
+        "min": 2252441,
+        "p50": 6291455,
+        "p95": 11907826,
+        "p99": 11907826,
+        "p99_9": 11907826
+      },
+      "durability": {
+        "backpressure_ns": 0,
+        "barrier_ns": 89191980,
+        "completions_during_sync": 0,
+        "data_sync_overlap_ns": 0,
+        "data_syncs": 12,
+        "final_data_synced": true,
+        "final_drain_ns": 20,
+        "group_confirmation": {
+          "count": 12,
+          "max": 12699837,
+          "mean": 7432271.75,
+          "min": 3048679,
+          "p50": 7077887,
+          "p95": 12699837,
+          "p99": 12699837,
+          "p99_9": 12699837
+        },
+        "journal": {
+          "failures": 0,
+          "flush_ns": 95776,
+          "rollback_failed": false,
+          "sync_ns": 9472891,
+          "write_ns": 10189
+        },
+        "journal_groups_written": 12,
+        "journal_synced": true,
+        "journal_syncs": 12,
+        "journal_wait_ns": 9613148,
+        "max_uncertain_bytes": 16777712,
+        "pending_peak": 1,
+        "sync_failures": 0,
+        "worker_cpu_ns": 0,
+        "worker_failures": 0
+      },
+      "max_uncertain_bytes": 16777712,
+      "barrier_ns": 89191980,
+      "pending_peak": 1,
+      "backpressure_ns": 0,
+      "overlap_ns": 0,
+      "journal_sync_ns": 9472891,
+      "ssd_before": {
+        "time_ns": 7875687126251258,
+        "temperature_c": 26.85,
+        "disk_written_bytes": 2176287134720,
+        "disk_io_busy_ms": 42468467
+      },
+      "ssd_after": {
+        "time_ns": 7875687492860346,
+        "temperature_c": 27.85,
+        "disk_written_bytes": 2176476488704,
+        "disk_io_busy_ms": 42468554
+      },
+      "disk_written_bytes": 189353984
+    },
+    {
+      "mode": "barrier",
+      "backend": "sync",
+      "rate": "fast",
+      "trial": 1,
+      "command": [
+        "$CANDIDATE_RECORDER",
+        "record",
+        "--config",
+        "$OUTPUT/fast-1-barrier/config.toml",
+        "--output",
+        "$OUTPUT/fast-1-barrier/run.mcap",
+        "--duration-sec",
+        "0.09",
+        "--allow-unverified"
+      ],
+      "config": {
+        "record": {
+          "policy": "deadline-aware",
+          "copy_scheduling": "global",
+          "writer": "sync",
+          "queue_capacity": 64,
+          "memory_budget_bytes": 268435456,
+          "max_output_bytes": 209715200,
+          "commit_interval_ms": 80,
+          "commit_bytes": 16777216,
+          "commit_messages": 16,
+          "metrics_interval_ms": 5,
+          "seed": 101
+        },
+        "sources": [
+          {
+            "id": "camera_0",
+            "kind": "mock_v4l2",
+            "model": "fixed-deadline",
+            "frame_bytes": 1048576,
+            "fps": 1000,
+            "phase_us": 0,
+            "dma_buffers": 64,
+            "max_hold_ms": 100,
+            "return_delay_us": 200
+          },
+          {
+            "id": "camera_1",
+            "kind": "mock_v4l2",
+            "model": "fixed-deadline",
+            "frame_bytes": 1048576,
+            "fps": 1000,
+            "phase_us": 1000,
+            "dma_buffers": 64,
+            "max_hold_ms": 100,
+            "return_delay_us": 200
+          }
+        ],
+        "spill": [
+          {
+            "frame_bytes": 1048576,
+            "buffers": 32
+          }
+        ]
+      },
+      "input_Bps": 2084229497.6647136,
+      "durable_Bps": 1395769945.2640896,
+      "data_sync_only_Bps": 1404170634.7179914,
+      "session_cpu_s_per_gib": 0.7474253801117319,
+      "writer_cpu_s_per_gib": 0.2887102784357542,
+      "committed_frames": 179,
+      "verified": true,
+      "recovery_verified": null,
+      "legacy_verified": true,
+      "loss": 0,
+      "unknown": 0,
+      "corrupt": 0,
+      "copy_bytes": 0,
+      "queue_peak": 58,
+      "inflight_peak": 1,
+      "deadlines": 0,
+      "ack_delay": [
+        {
+          "count": 90,
+          "max": 200000,
+          "mean": 200000.0,
+          "min": 200000,
+          "p50": 200000,
+          "p95": 200000,
+          "p99": 200000,
+          "p99_9": 200000
+        },
+        {
+          "count": 89,
+          "max": 200000,
+          "mean": 200000.0,
+          "min": 200000,
+          "p50": 200000,
+          "p95": 200000,
+          "p99": 200000,
+          "p99_9": 200000
+        }
+      ],
+      "acquire_to_ack": [
+        {
+          "count": 90,
+          "max": 43574575,
+          "mean": 20267077.666666668,
+          "min": 517250,
+          "p50": 17825791,
+          "p95": 41943039,
+          "p99": 43574575,
+          "p99_9": 43574575
+        },
+        {
+          "count": 89,
+          "max": 42775728,
+          "mean": 19296412.651685394,
+          "min": 386817,
+          "p50": 16777215,
+          "p95": 39845887,
+          "p99": 42775728,
+          "p99_9": 42775728
+        }
+      ],
+      "lease_drop_ns": 48909,
+      "finalized": true,
+      "journal_synced": true,
+      "loss_synced": true,
+      "data_sync": {
+        "count": 12,
+        "max": 11887279,
+        "mean": 6539855.416666667,
+        "min": 1864974,
+        "p50": 6291455,
+        "p95": 11887279,
+        "p99": 11887279,
+        "p99_9": 11887279
+      },
+      "durability": {
+        "backpressure_ns": 0,
+        "barrier_ns": 88102583,
+        "completions_during_sync": 0,
+        "data_sync_overlap_ns": 0,
+        "data_syncs": 12,
+        "final_data_synced": true,
+        "final_drain_ns": 28,
+        "group_confirmation": {
+          "count": 12,
+          "max": 12673205,
+          "mean": 7341436.833333333,
+          "min": 2663790,
+          "p50": 7077887,
+          "p95": 12673205,
+          "p99": 12673205,
+          "p99_9": 12673205
+        },
+        "journal": {
+          "failures": 0,
+          "flush_ns": 101415,
+          "rollback_failed": false,
+          "sync_ns": 9444797,
+          "write_ns": 18857
+        },
+        "journal_groups_written": 12,
+        "journal_synced": true,
+        "journal_syncs": 12,
+        "journal_wait_ns": 9616274,
+        "max_uncertain_bytes": 16777712,
+        "pending_peak": 1,
+        "sync_failures": 0,
+        "worker_cpu_ns": 0,
+        "worker_failures": 0
+      },
+      "max_uncertain_bytes": 16777712,
+      "barrier_ns": 88102583,
+      "pending_peak": 1,
+      "backpressure_ns": 0,
+      "overlap_ns": 0,
+      "journal_sync_ns": 9444797,
+      "ssd_before": {
+        "time_ns": 7875687590979171,
+        "temperature_c": 27.85,
+        "disk_written_bytes": 2176476488704,
+        "disk_io_busy_ms": 42468570
+      },
+      "ssd_after": {
+        "time_ns": 7875687912758923,
+        "temperature_c": 27.85,
+        "disk_written_bytes": 2176664777728,
+        "disk_io_busy_ms": 42468663
+      },
+      "disk_written_bytes": 188289024
+    },
+    {
+      "mode": "before",
+      "backend": "sync",
+      "rate": "fast",
+      "trial": 1,
+      "command": [
+        "$BASELINE_RECORDER",
+        "record",
+        "--config",
+        "$OUTPUT/fast-1-before/config.toml",
+        "--output",
+        "$OUTPUT/fast-1-before/run.mcap",
+        "--duration-sec",
+        "0.09",
+        "--allow-unverified"
+      ],
+      "config": {
+        "record": {
+          "policy": "deadline-aware",
+          "copy_scheduling": "global",
+          "writer": "sync",
+          "queue_capacity": 64,
+          "memory_budget_bytes": 268435456,
+          "max_output_bytes": 209715200,
+          "commit_interval_ms": 80,
+          "commit_bytes": 16777216,
+          "commit_messages": 16,
+          "metrics_interval_ms": 5,
+          "seed": 101
+        },
+        "sources": [
+          {
+            "id": "camera_0",
+            "kind": "mock_v4l2",
+            "model": "fixed-deadline",
+            "frame_bytes": 1048576,
+            "fps": 1000,
+            "phase_us": 0,
+            "dma_buffers": 64,
+            "max_hold_ms": 100,
+            "return_delay_us": 200
+          },
+          {
+            "id": "camera_1",
+            "kind": "mock_v4l2",
+            "model": "fixed-deadline",
+            "frame_bytes": 1048576,
+            "fps": 1000,
+            "phase_us": 1000,
+            "dma_buffers": 64,
+            "max_hold_ms": 100,
+            "return_delay_us": 200
+          }
+        ],
+        "spill": [
+          {
+            "frame_bytes": 1048576,
+            "buffers": 32
+          }
+        ]
+      },
+      "input_Bps": 2084237112.0634694,
+      "durable_Bps": 1431546711.0965679,
+      "data_sync_only_Bps": 1440093416.854383,
+      "session_cpu_s_per_gib": 0.7131855946368715,
+      "writer_cpu_s_per_gib": 0.26945648125139665,
+      "committed_frames": 179,
+      "verified": true,
+      "recovery_verified": null,
+      "legacy_verified": null,
+      "loss": 0,
+      "unknown": 0,
+      "corrupt": 0,
+      "copy_bytes": 0,
+      "queue_peak": 51,
+      "inflight_peak": 1,
+      "deadlines": 0,
+      "ack_delay": [
+        {
+          "count": 90,
+          "max": 200000,
+          "mean": 200000.0,
+          "min": 200000,
+          "p50": 200000,
+          "p95": 200000,
+          "p99": 200000,
+          "p99_9": 200000
+        },
+        {
+          "count": 89,
+          "max": 200000,
+          "mean": 200000.0,
+          "min": 200000,
+          "p50": 200000,
+          "p95": 200000,
+          "p99": 200000,
+          "p99_9": 200000
+        }
+      ],
+      "acquire_to_ack": [
+        {
+          "count": 90,
+          "max": 40226411,
+          "mean": 19314773.31111111,
+          "min": 602359,
+          "p50": 18874367,
+          "p95": 37748735,
+          "p99": 40226411,
+          "p99_9": 40226411
+        },
+        {
+          "count": 89,
+          "max": 39421419,
+          "mean": 18384996.505617976,
+          "min": 411842,
+          "p50": 18874367,
+          "p95": 35651583,
+          "p99": 39421419,
+          "p99_9": 39421419
+        }
+      ],
+      "lease_drop_ns": 47434,
+      "finalized": true,
+      "journal_synced": true,
+      "loss_synced": true,
+      "data_sync": {
+        "count": 12,
+        "max": 11326718,
+        "mean": 6572754.666666667,
+        "min": 1886258,
+        "p50": 6291455,
+        "p95": 11326718,
+        "p99": 11326718,
+        "p99_9": 11326718
+      },
+      "durability": {
+        "backpressure_ns": 0,
+        "barrier_ns": 88504089,
+        "completions_during_sync": 0,
+        "data_sync_overlap_ns": 0,
+        "data_syncs": 12,
+        "final_data_synced": true,
+        "final_drain_ns": 27,
+        "group_confirmation": {
+          "count": 12,
+          "max": 12176249,
+          "mean": 7374822.583333333,
+          "min": 2658342,
+          "p50": 7077887,
+          "p95": 12176249,
+          "p99": 12176249,
+          "p99_9": 12176249
+        },
+        "journal": {
+          "failures": 0,
+          "flush_ns": 101505,
+          "rollback_failed": false,
+          "sync_ns": 9449870,
+          "write_ns": 20861
+        },
+        "journal_groups_written": 12,
+        "journal_synced": true,
+        "journal_syncs": 12,
+        "journal_wait_ns": 9620917,
+        "max_uncertain_bytes": 16777712,
+        "pending_peak": 1,
+        "sync_failures": 0,
+        "worker_cpu_ns": 0,
+        "worker_failures": 0
+      },
+      "max_uncertain_bytes": 16777712,
+      "barrier_ns": 88504089,
+      "pending_peak": 1,
+      "backpressure_ns": 0,
+      "overlap_ns": 0,
+      "journal_sync_ns": 9449870,
+      "ssd_before": {
+        "time_ns": 7875688011255562,
+        "temperature_c": 27.85,
+        "disk_written_bytes": 2176664785920,
+        "disk_io_busy_ms": 42468674
+      },
+      "ssd_after": {
+        "time_ns": 7875688327797755,
+        "temperature_c": 27.85,
+        "disk_written_bytes": 2176853095424,
+        "disk_io_busy_ms": 42468768
+      },
+      "disk_written_bytes": 188309504
+    },
+    {
+      "mode": "before",
+      "backend": "sync",
+      "rate": "fast",
+      "trial": 2,
+      "command": [
+        "$BASELINE_RECORDER",
+        "record",
+        "--config",
+        "$OUTPUT/fast-2-before/config.toml",
+        "--output",
+        "$OUTPUT/fast-2-before/run.mcap",
+        "--duration-sec",
+        "0.09",
+        "--allow-unverified"
+      ],
+      "config": {
+        "record": {
+          "policy": "deadline-aware",
+          "copy_scheduling": "global",
+          "writer": "sync",
+          "queue_capacity": 64,
+          "memory_budget_bytes": 268435456,
+          "max_output_bytes": 209715200,
+          "commit_interval_ms": 80,
+          "commit_bytes": 16777216,
+          "commit_messages": 16,
+          "metrics_interval_ms": 5,
+          "seed": 101
+        },
+        "sources": [
+          {
+            "id": "camera_0",
+            "kind": "mock_v4l2",
+            "model": "fixed-deadline",
+            "frame_bytes": 1048576,
+            "fps": 1000,
+            "phase_us": 0,
+            "dma_buffers": 64,
+            "max_hold_ms": 100,
+            "return_delay_us": 200
+          },
+          {
+            "id": "camera_1",
+            "kind": "mock_v4l2",
+            "model": "fixed-deadline",
+            "frame_bytes": 1048576,
+            "fps": 1000,
+            "phase_us": 1000,
+            "dma_buffers": 64,
+            "max_hold_ms": 100,
+            "return_delay_us": 200
+          }
+        ],
+        "spill": [
+          {
+            "frame_bytes": 1048576,
+            "buffers": 32
+          }
+        ]
+      },
+      "input_Bps": 2085109432.9967432,
+      "durable_Bps": 1456127126.1775522,
+      "data_sync_only_Bps": 1465137273.24409,
+      "session_cpu_s_per_gib": 0.7576196948379889,
+      "writer_cpu_s_per_gib": 0.2830682958659218,
+      "committed_frames": 179,
+      "verified": true,
+      "recovery_verified": null,
+      "legacy_verified": null,
+      "loss": 0,
+      "unknown": 0,
+      "corrupt": 0,
+      "copy_bytes": 0,
+      "queue_peak": 51,
+      "inflight_peak": 1,
+      "deadlines": 0,
+      "ack_delay": [
+        {
+          "count": 90,
+          "max": 200000,
+          "mean": 200000.0,
+          "min": 200000,
+          "p50": 200000,
+          "p95": 200000,
+          "p99": 200000,
+          "p99_9": 200000
+        },
+        {
+          "count": 89,
+          "max": 200000,
+          "mean": 200000.0,
+          "min": 200000,
+          "p50": 200000,
+          "p95": 200000,
+          "p99": 200000,
+          "p99_9": 200000
+        }
+      ],
+      "acquire_to_ack": [
+        {
+          "count": 90,
+          "max": 37987135,
+          "mean": 18297021.722222224,
+          "min": 552282,
+          "p50": 18874367,
+          "p95": 35651583,
+          "p99": 37987135,
+          "p99_9": 37987135
+        },
+        {
+          "count": 89,
+          "max": 37227868,
+          "mean": 17360612.213483147,
+          "min": 382988,
+          "p50": 17825791,
+          "p95": 33554431,
+          "p99": 37227868,
+          "p99_9": 37227868
+        }
+      ],
+      "lease_drop_ns": 45727,
+      "finalized": true,
+      "journal_synced": true,
+      "loss_synced": true,
+      "data_sync": {
+        "count": 12,
+        "max": 9935236,
+        "mean": 6145562.75,
+        "min": 1857895,
+        "p50": 6291455,
+        "p95": 9935236,
+        "p99": 9935236,
+        "p99_9": 9935236
+      },
+      "durability": {
+        "backpressure_ns": 0,
+        "barrier_ns": 83329389,
+        "completions_during_sync": 0,
+        "data_sync_overlap_ns": 0,
+        "data_syncs": 12,
+        "final_data_synced": true,
+        "final_drain_ns": 25,
+        "group_confirmation": {
+          "count": 12,
+          "max": 10745740,
+          "mean": 6943660.333333333,
+          "min": 2644573,
+          "p50": 7077887,
+          "p95": 10745740,
+          "p99": 10745740,
+          "p99_9": 10745740
+        },
+        "journal": {
+          "failures": 0,
+          "flush_ns": 98080,
+          "rollback_failed": false,
+          "sync_ns": 9409988,
+          "write_ns": 20263
+        },
+        "journal_groups_written": 12,
+        "journal_synced": true,
+        "journal_syncs": 12,
+        "journal_wait_ns": 9574100,
+        "max_uncertain_bytes": 16777712,
+        "pending_peak": 1,
+        "sync_failures": 0,
+        "worker_cpu_ns": 0,
+        "worker_failures": 0
+      },
+      "max_uncertain_bytes": 16777712,
+      "barrier_ns": 83329389,
+      "pending_peak": 1,
+      "backpressure_ns": 0,
+      "overlap_ns": 0,
+      "journal_sync_ns": 9409988,
+      "ssd_before": {
+        "time_ns": 7875688394675557,
+        "temperature_c": 27.85,
+        "disk_written_bytes": 2176853095424,
+        "disk_io_busy_ms": 42468783
+      },
+      "ssd_after": {
+        "time_ns": 7875688711369302,
+        "temperature_c": 27.85,
+        "disk_written_bytes": 2177041384448,
+        "disk_io_busy_ms": 42468862
+      },
+      "disk_written_bytes": 188289024
+    },
+    {
+      "mode": "barrier",
+      "backend": "sync",
+      "rate": "fast",
+      "trial": 2,
+      "command": [
+        "$CANDIDATE_RECORDER",
+        "record",
+        "--config",
+        "$OUTPUT/fast-2-barrier/config.toml",
+        "--output",
+        "$OUTPUT/fast-2-barrier/run.mcap",
+        "--duration-sec",
+        "0.09",
+        "--allow-unverified"
+      ],
+      "config": {
+        "record": {
+          "policy": "deadline-aware",
+          "copy_scheduling": "global",
+          "writer": "sync",
+          "queue_capacity": 64,
+          "memory_budget_bytes": 268435456,
+          "max_output_bytes": 209715200,
+          "commit_interval_ms": 80,
+          "commit_bytes": 16777216,
+          "commit_messages": 16,
+          "metrics_interval_ms": 5,
+          "seed": 101
+        },
+        "sources": [
+          {
+            "id": "camera_0",
+            "kind": "mock_v4l2",
+            "model": "fixed-deadline",
+            "frame_bytes": 1048576,
+            "fps": 1000,
+            "phase_us": 0,
+            "dma_buffers": 64,
+            "max_hold_ms": 100,
+            "return_delay_us": 200
+          },
+          {
+            "id": "camera_1",
+            "kind": "mock_v4l2",
+            "model": "fixed-deadline",
+            "frame_bytes": 1048576,
+            "fps": 1000,
+            "phase_us": 1000,
+            "dma_buffers": 64,
+            "max_hold_ms": 100,
+            "return_delay_us": 200
+          }
+        ],
+        "spill": [
+          {
+            "frame_bytes": 1048576,
+            "buffers": 32
+          }
+        ]
+      },
+      "input_Bps": 2084213320.145038,
+      "durable_Bps": 1387880875.188122,
+      "data_sync_only_Bps": 1396089622.7825873,
+      "session_cpu_s_per_gib": 0.7491867402011173,
+      "writer_cpu_s_per_gib": 0.28821618413407823,
+      "committed_frames": 179,
+      "verified": true,
+      "recovery_verified": null,
+      "legacy_verified": true,
+      "loss": 0,
+      "unknown": 0,
+      "corrupt": 0,
+      "copy_bytes": 0,
+      "queue_peak": 61,
+      "inflight_peak": 1,
+      "deadlines": 0,
+      "ack_delay": [
+        {
+          "count": 90,
+          "max": 200000,
+          "mean": 200000.0,
+          "min": 200000,
+          "p50": 200000,
+          "p95": 200000,
+          "p99": 200000,
+          "p99_9": 200000
+        },
+        {
+          "count": 89,
+          "max": 200000,
+          "mean": 200000.0,
+          "min": 200000,
+          "p50": 200000,
+          "p95": 200000,
+          "p99": 200000,
+          "p99_9": 200000
+        }
+      ],
+      "acquire_to_ack": [
+        {
+          "count": 90,
+          "max": 44378001,
+          "mean": 24162664.555555556,
+          "min": 602720,
+          "p50": 25165823,
+          "p95": 39845887,
+          "p99": 44378001,
+          "p99_9": 44378001
+        },
+        {
+          "count": 89,
+          "max": 43586501,
+          "mean": 23229922.752808988,
+          "min": 385781,
+          "p50": 24117247,
+          "p95": 39845887,
+          "p99": 43586501,
+          "p99_9": 43586501
+        }
+      ],
+      "lease_drop_ns": 47863,
+      "finalized": true,
+      "journal_synced": true,
+      "loss_synced": true,
+      "data_sync": {
+        "count": 12,
+        "max": 16195268,
+        "mean": 6592439.25,
+        "min": 1815904,
+        "p50": 6291455,
+        "p95": 16195268,
+        "p99": 16195268,
+        "p99_9": 16195268
+      },
+      "durability": {
+        "backpressure_ns": 0,
+        "barrier_ns": 88776020,
+        "completions_during_sync": 0,
+        "data_sync_overlap_ns": 0,
+        "data_syncs": 12,
+        "final_data_synced": true,
+        "final_drain_ns": 26,
+        "group_confirmation": {
+          "count": 12,
+          "max": 17016421,
+          "mean": 7397474.666666667,
+          "min": 2605072,
+          "p50": 7077887,
+          "p95": 17016421,
+          "p99": 17016421,
+          "p99_9": 17016421
+        },
+        "journal": {
+          "failures": 0,
+          "flush_ns": 105234,
+          "rollback_failed": false,
+          "sync_ns": 9479676,
+          "write_ns": 20511
+        },
+        "journal_groups_written": 12,
+        "journal_synced": true,
+        "journal_syncs": 12,
+        "journal_wait_ns": 9657508,
+        "max_uncertain_bytes": 16777712,
+        "pending_peak": 1,
+        "sync_failures": 0,
+        "worker_cpu_ns": 0,
+        "worker_failures": 0
+      },
+      "max_uncertain_bytes": 16777712,
+      "barrier_ns": 88776020,
+      "pending_peak": 1,
+      "backpressure_ns": 0,
+      "overlap_ns": 0,
+      "journal_sync_ns": 9479676,
+      "ssd_before": {
+        "time_ns": 7875688746567268,
+        "temperature_c": 27.85,
+        "disk_written_bytes": 2177041384448,
+        "disk_io_busy_ms": 42468871
+      },
+      "ssd_after": {
+        "time_ns": 7875689063111732,
+        "temperature_c": 27.85,
+        "disk_written_bytes": 2177229677568,
+        "disk_io_busy_ms": 42468962
+      },
+      "disk_written_bytes": 188293120
+    },
+    {
+      "mode": "barrier",
+      "backend": "sync",
+      "rate": "fast",
+      "trial": 3,
+      "command": [
+        "$CANDIDATE_RECORDER",
+        "record",
+        "--config",
+        "$OUTPUT/fast-3-barrier/config.toml",
+        "--output",
+        "$OUTPUT/fast-3-barrier/run.mcap",
+        "--duration-sec",
+        "0.09",
+        "--allow-unverified"
+      ],
+      "config": {
+        "record": {
+          "policy": "deadline-aware",
+          "copy_scheduling": "global",
+          "writer": "sync",
+          "queue_capacity": 64,
+          "memory_budget_bytes": 268435456,
+          "max_output_bytes": 209715200,
+          "commit_interval_ms": 80,
+          "commit_bytes": 16777216,
+          "commit_messages": 16,
+          "metrics_interval_ms": 5,
+          "seed": 101
+        },
+        "sources": [
+          {
+            "id": "camera_0",
+            "kind": "mock_v4l2",
+            "model": "fixed-deadline",
+            "frame_bytes": 1048576,
+            "fps": 1000,
+            "phase_us": 0,
+            "dma_buffers": 64,
+            "max_hold_ms": 100,
+            "return_delay_us": 200
+          },
+          {
+            "id": "camera_1",
+            "kind": "mock_v4l2",
+            "model": "fixed-deadline",
+            "frame_bytes": 1048576,
+            "fps": 1000,
+            "phase_us": 1000,
+            "dma_buffers": 64,
+            "max_hold_ms": 100,
+            "return_delay_us": 200
+          }
+        ],
+        "spill": [
+          {
+            "frame_bytes": 1048576,
+            "buffers": 32
+          }
+        ]
+      },
+      "input_Bps": 2084218226.6051588,
+      "durable_Bps": 1438131633.6222339,
+      "data_sync_only_Bps": 1446697625.3646483,
+      "session_cpu_s_per_gib": 0.7131193664357542,
+      "writer_cpu_s_per_gib": 0.263503872,
+      "committed_frames": 179,
+      "verified": true,
+      "recovery_verified": null,
+      "legacy_verified": true,
+      "loss": 0,
+      "unknown": 0,
+      "corrupt": 0,
+      "copy_bytes": 0,
+      "queue_peak": 61,
+      "inflight_peak": 1,
+      "deadlines": 0,
+      "ack_delay": [
+        {
+          "count": 90,
+          "max": 200000,
+          "mean": 200000.0,
+          "min": 200000,
+          "p50": 200000,
+          "p95": 200000,
+          "p99": 200000,
+          "p99_9": 200000
+        },
+        {
+          "count": 89,
+          "max": 200000,
+          "mean": 200000.0,
+          "min": 200000,
+          "p50": 200000,
+          "p95": 200000,
+          "p99": 200000,
+          "p99_9": 200000
+        }
+      ],
+      "acquire_to_ack": [
+        {
+          "count": 90,
+          "max": 39567242,
+          "mean": 22058732.422222223,
+          "min": 603974,
+          "p50": 25165823,
+          "p95": 35651583,
+          "p99": 39567242,
+          "p99_9": 39567242
+        },
+        {
+          "count": 89,
+          "max": 38785999,
+          "mean": 21151459.179775283,
+          "min": 416506,
+          "p50": 24117247,
+          "p95": 35651583,
+          "p99": 38785999,
+          "p99_9": 38785999
+        }
+      ],
+      "lease_drop_ns": 47253,
+      "finalized": true,
+      "journal_synced": true,
+      "loss_synced": true,
+      "data_sync": {
+        "count": 12,
+        "max": 11453872,
+        "mean": 6596059.916666667,
+        "min": 1906289,
+        "p50": 6029311,
+        "p95": 11453872,
+        "p99": 11453872,
+        "p99_9": 11453872
+      },
+      "durability": {
+        "backpressure_ns": 0,
+        "barrier_ns": 88751386,
+        "completions_during_sync": 0,
+        "data_sync_overlap_ns": 0,
+        "data_syncs": 12,
+        "final_data_synced": true,
+        "final_drain_ns": 26,
+        "group_confirmation": {
+          "count": 12,
+          "max": 12254837,
+          "mean": 7395440.083333333,
+          "min": 2672815,
+          "p50": 7077887,
+          "p95": 12254837,
+          "p99": 12254837,
+          "p99_9": 12254837
+        },
+        "journal": {
+          "failures": 0,
+          "flush_ns": 101090,
+          "rollback_failed": false,
+          "sync_ns": 9424456,
+          "write_ns": 15812
+        },
+        "journal_groups_written": 12,
+        "journal_synced": true,
+        "journal_syncs": 12,
+        "journal_wait_ns": 9589324,
+        "max_uncertain_bytes": 16777712,
+        "pending_peak": 1,
+        "sync_failures": 0,
+        "worker_cpu_ns": 0,
+        "worker_failures": 0
+      },
+      "max_uncertain_bytes": 16777712,
+      "barrier_ns": 88751386,
+      "pending_peak": 1,
+      "backpressure_ns": 0,
+      "overlap_ns": 0,
+      "journal_sync_ns": 9424456,
+      "ssd_before": {
+        "time_ns": 7875689129475706,
+        "temperature_c": 27.85,
+        "disk_written_bytes": 2177229677568,
+        "disk_io_busy_ms": 42468970
+      },
+      "ssd_after": {
+        "time_ns": 7875689446078050,
+        "temperature_c": 27.85,
+        "disk_written_bytes": 2177417966592,
+        "disk_io_busy_ms": 42469049
+      },
+      "disk_written_bytes": 188289024
+    },
+    {
+      "mode": "before",
+      "backend": "sync",
+      "rate": "fast",
+      "trial": 3,
+      "command": [
+        "$BASELINE_RECORDER",
+        "record",
+        "--config",
+        "$OUTPUT/fast-3-before/config.toml",
+        "--output",
+        "$OUTPUT/fast-3-before/run.mcap",
+        "--duration-sec",
+        "0.09",
+        "--allow-unverified"
+      ],
+      "config": {
+        "record": {
+          "policy": "deadline-aware",
+          "copy_scheduling": "global",
+          "writer": "sync",
+          "queue_capacity": 64,
+          "memory_budget_bytes": 268435456,
+          "max_output_bytes": 209715200,
+          "commit_interval_ms": 80,
+          "commit_bytes": 16777216,
+          "commit_messages": 16,
+          "metrics_interval_ms": 5,
+          "seed": 101
+        },
+        "sources": [
+          {
+            "id": "camera_0",
+            "kind": "mock_v4l2",
+            "model": "fixed-deadline",
+            "frame_bytes": 1048576,
+            "fps": 1000,
+            "phase_us": 0,
+            "dma_buffers": 64,
+            "max_hold_ms": 100,
+            "return_delay_us": 200
+          },
+          {
+            "id": "camera_1",
+            "kind": "mock_v4l2",
+            "model": "fixed-deadline",
+            "frame_bytes": 1048576,
+            "fps": 1000,
+            "phase_us": 1000,
+            "dma_buffers": 64,
+            "max_hold_ms": 100,
+            "return_delay_us": 200
+          }
+        ],
+        "spill": [
+          {
+            "frame_bytes": 1048576,
+            "buffers": 32
+          }
+        ]
+      },
+      "input_Bps": 2084224799.4464278,
+      "durable_Bps": 1458122442.8928385,
+      "data_sync_only_Bps": 1467718277.8825538,
+      "session_cpu_s_per_gib": 0.7020828088491621,
+      "writer_cpu_s_per_gib": 0.2598061279106145,
+      "committed_frames": 179,
+      "verified": true,
+      "recovery_verified": null,
+      "legacy_verified": null,
+      "loss": 0,
+      "unknown": 0,
+      "corrupt": 0,
+      "copy_bytes": 0,
+      "queue_peak": 57,
+      "inflight_peak": 1,
+      "deadlines": 0,
+      "ack_delay": [
+        {
+          "count": 90,
+          "max": 200000,
+          "mean": 200000.0,
+          "min": 200000,
+          "p50": 200000,
+          "p95": 200000,
+          "p99": 200000,
+          "p99_9": 200000
+        },
+        {
+          "count": 89,
+          "max": 200000,
+          "mean": 200000.0,
+          "min": 200000,
+          "p50": 200000,
+          "p95": 200000,
+          "p99": 200000,
+          "p99_9": 200000
+        }
+      ],
+      "acquire_to_ack": [
+        {
+          "count": 90,
+          "max": 37747265,
+          "mean": 19762132.866666667,
+          "min": 589243,
+          "p50": 17825791,
+          "p95": 35651583,
+          "p99": 37747265,
+          "p99_9": 37747265
+        },
+        {
+          "count": 89,
+          "max": 36959096,
+          "mean": 18854408.011235956,
+          "min": 376459,
+          "p50": 17825791,
+          "p95": 33554431,
+          "p99": 36959096,
+          "p99_9": 36959096
+        }
+      ],
+      "lease_drop_ns": 46916,
+      "finalized": true,
+      "journal_synced": true,
+      "loss_synced": true,
+      "data_sync": {
+        "count": 12,
+        "max": 11293778,
+        "mean": 6454758.416666667,
+        "min": 1859080,
+        "p50": 6029311,
+        "p95": 11293778,
+        "p99": 11293778,
+        "p99_9": 11293778
+      },
+      "durability": {
+        "backpressure_ns": 0,
+        "barrier_ns": 87104377,
+        "completions_during_sync": 0,
+        "data_sync_overlap_ns": 0,
+        "data_syncs": 12,
+        "final_data_synced": true,
+        "final_drain_ns": 26,
+        "group_confirmation": {
+          "count": 12,
+          "max": 12083968,
+          "mean": 7258136.75,
+          "min": 2694770,
+          "p50": 6815743,
+          "p95": 12083968,
+          "p99": 12083968,
+          "p99_9": 12083968
+        },
+        "journal": {
+          "failures": 0,
+          "flush_ns": 92569,
+          "rollback_failed": false,
+          "sync_ns": 9480003,
+          "write_ns": 18933
+        },
+        "journal_groups_written": 12,
+        "journal_synced": true,
+        "journal_syncs": 12,
+        "journal_wait_ns": 9637855,
+        "max_uncertain_bytes": 16777712,
+        "pending_peak": 1,
+        "sync_failures": 0,
+        "worker_cpu_ns": 0,
+        "worker_failures": 0
+      },
+      "max_uncertain_bytes": 16777712,
+      "barrier_ns": 87104377,
+      "pending_peak": 1,
+      "backpressure_ns": 0,
+      "overlap_ns": 0,
+      "journal_sync_ns": 9480003,
+      "ssd_before": {
+        "time_ns": 7875689512314888,
+        "temperature_c": 27.85,
+        "disk_written_bytes": 2177417966592,
+        "disk_io_busy_ms": 42469058
+      },
+      "ssd_after": {
+        "time_ns": 7875689828860229,
+        "temperature_c": 27.85,
+        "disk_written_bytes": 2177606276096,
+        "disk_io_busy_ms": 42469144
+      },
+      "disk_written_bytes": 188309504
+    }
+  ]
+}

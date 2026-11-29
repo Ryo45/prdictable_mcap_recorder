@@ -1,6 +1,7 @@
 mod codec;
 mod config;
 mod ingress;
+mod loss_index;
 mod network;
 mod ros;
 mod source;
@@ -269,5 +270,5 @@ pub fn verify(args: VerifyArgs) -> Result<()> {
 }
 
 pub(super) fn validate_message(encoding: &str, data: &[u8], max: usize) -> Result<()> {
-    codec::decode(encoding, data, max).map(drop)
+    codec::validate(encoding, data, max)
 }

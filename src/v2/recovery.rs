@@ -43,19 +43,19 @@ struct Report {
     output: Option<PathBuf>,
 }
 
-pub(super) struct Message<'a> {
-    pub(super) header: MessageHeader,
+struct Message<'a> {
+    header: MessageHeader,
     data: &'a [u8],
     end: usize,
-    pub(super) stream: u16,
-    pub(super) sequence: u64,
+    stream: u16,
+    sequence: u64,
 }
 
 #[derive(Default)]
-pub(super) struct Scan<'a> {
+struct Scan<'a> {
     schemas: BTreeMap<u16, (SchemaHeader, &'a [u8])>,
-    pub(super) channels: BTreeMap<u16, Channel>,
-    pub(super) messages: Vec<Message<'a>>,
+    channels: BTreeMap<u16, Channel>,
+    messages: Vec<Message<'a>>,
     scanned: usize,
     finalized: bool,
     live: bool,
@@ -63,7 +63,7 @@ pub(super) struct Scan<'a> {
     duplicate_conflicting: usize,
 }
 
-pub(super) fn read_bounded(path: &Path) -> Result<Vec<u8>> {
+fn read_bounded(path: &Path) -> Result<Vec<u8>> {
     let file = File::open(path)?;
     ensure!(file.metadata()?.is_file(), "expected regular file");
     ensure!(
@@ -80,26 +80,6 @@ pub(super) fn read_bounded(path: &Path) -> Result<Vec<u8>> {
 }
 
 impl<'a> Scan<'a> {
-    pub(super) fn read_committed_live(bytes: &'a [u8], journal_path: &Path) -> Result<Self> {
-        let mut scan = Self::default();
-        scan.read(bytes)?;
-        ensure!(
-            scan.live && scan.finalized,
-            "expected finalized live recording"
-        );
-        ensure!(
-            scan.duplicate_identical == 0 && scan.duplicate_conflicting == 0,
-            "duplicate live sequence"
-        );
-        let mut committed = 0;
-        scan.verify_journal(bytes, &read_bounded(journal_path)?, &mut committed)?;
-        ensure!(
-            committed == scan.messages.len(),
-            "missing committed messages"
-        );
-        Ok(scan)
-    }
-
     fn read(&mut self, bytes: &'a [u8]) -> Result<()> {
         ensure!(bytes.starts_with(mcap::MAGIC), "missing leading MCAP magic");
         self.scanned = mcap::MAGIC.len();

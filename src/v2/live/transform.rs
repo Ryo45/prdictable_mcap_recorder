@@ -9,6 +9,13 @@ pub enum Transform {
     Zstd,
 }
 
+pub fn output_bound(mode: Transform, input_size: usize) -> usize {
+    match mode {
+        Transform::Identity => input_size,
+        Transform::Zstd => zstd::zstd_safe::compress_bound(input_size),
+    }
+}
+
 pub struct Pipeline(Option<zstd::bulk::Compressor<'static>>);
 
 impl Pipeline {
@@ -31,10 +38,10 @@ impl Pipeline {
     }
 }
 
-pub fn restore(code: u8, body: &[u8], length: usize) -> Result<Vec<u8>> {
+pub fn restore(code: u8, body: &[u8], length: usize) -> Result<std::borrow::Cow<'_, [u8]>> {
     let decoded = match code {
-        0 => body.to_vec(),
-        1 => zstd::bulk::decompress(body, length)?,
+        0 => std::borrow::Cow::Borrowed(body),
+        1 => std::borrow::Cow::Owned(zstd::bulk::decompress(body, length)?),
         _ => anyhow::bail!("unsupported transform"),
     };
     ensure!(decoded.len() == length, "decoded payload length mismatch");

@@ -75,12 +75,13 @@ def decode(encoding, payload):
     return info, body
 
 
-def messages(path):
+def messages(path, on_channel=None):
     with path.open("rb") as file:
         if file.read(8) != MAGIC:
             raise ValueError("bad initial magic")
         crc = zlib.crc32(MAGIC)
         channels = {}
+        schemas = {}
         data_end = False
         while prefix := file.read(9):
             op, length = struct.unpack("<BQ", prefix)
@@ -99,8 +100,15 @@ def messages(path):
                 return
             elif data_end:
                 raise ValueError("unexpected post-DataEnd record")
+            elif op == 0x03:
+                schema_id, = struct.unpack_from("<H", data)
+                (name, encoding), offset = unpack_strings(data, 2, 2)
+                size, = struct.unpack_from("<I", data, offset)
+                if offset + 4 + size != len(data) or schema_id in schemas:
+                    raise ValueError("invalid schema record")
+                schemas[schema_id] = dict(name=name, encoding=encoding, data=data[offset + 4:])
             elif op == 0x04:
-                identifier, _ = struct.unpack_from("<HH", data)
+                identifier, schema_id = struct.unpack_from("<HH", data)
                 (topic, encoding), offset = unpack_strings(data, 4, 2)
                 size, = struct.unpack_from("<I", data, offset)
                 offset += 4
@@ -111,13 +119,17 @@ def messages(path):
                     metadata[key] = value
                 if offset != stop or stop != len(data):
                     raise ValueError("bad channel metadata")
-                channels[identifier] = (topic, encoding, metadata)
+                schema = schemas[schema_id]
+                check_schema(encoding, schema)
+                channels[identifier] = (topic, encoding, metadata, schema)
+                if on_channel is not None:
+                    on_channel(topic, schema)
             elif op == 0x05:
                 channel, sequence, log_time, publish_time = struct.unpack_from("<HIQQ", data)
-                topic, encoding, metadata = channels[channel]
+                topic, encoding, metadata, schema = channels[channel]
                 info, body = decode(encoding, data[22:])
                 yield dict(topic=topic, encoding=encoding, sequence=sequence, log_time=log_time,
-                           publish_time=publish_time, channel=metadata, **info), body
+                           publish_time=publish_time, channel=metadata, schema=schema, **info), body
             crc = zlib.crc32(data, zlib.crc32(prefix, crc))
         raise ValueError("missing MCAP footer")
 
@@ -133,17 +145,52 @@ def candump(info, payload):
     return f"({timestamp}) {info['channel']['interface']} {can_id}{frame}"
 
 
+def check_schema(encoding, schema):
+    if encoding not in ("recorder-udp-v1", "recorder-socketcan-v1"):
+        return
+    if schema["encoding"] == "recorder-binary-v1":
+        if not schema["data"].startswith(encoding.encode() + b";"):
+            raise ValueError("invalid legacy schema")
+        return
+    if schema["encoding"] != "recorder-binary-layout-json-v1":
+        raise ValueError("unknown binary schema encoding")
+    data = json.loads(schema["data"])
+    if (data["codec"] != encoding or data["version"] != 1
+            or data["integer_endianness"] != "little" or data["header"]["size"] != 56
+            or data["payload"]["offset"] != 56 or set(data["transforms"]) != {"0", "1"}):
+        raise ValueError("binary schema disagrees with the v1 decoder")
+    coverage = []
+    for field in data["header"]["fields"]:
+        coverage.extend(range(field["offset"], field["offset"] + field["size"]))
+    if sorted(coverage) != list(range(56)):
+        raise ValueError("invalid binary schema coverage")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", type=Path)
-    parser.add_argument("--candump", action="store_true")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--candump", action="store_true")
+    group.add_argument("--schemas", action="store_true", help="print embedded schemas per channel")
     args = parser.parse_args()
-    for info, payload in messages(args.input):
+
+    def printable(schema):
+        data = schema["data"].decode()
+        if schema["encoding"] == "recorder-binary-layout-json-v1":
+            data = json.loads(data)
+        return schema | {"data": data}
+
+    def show_schema(topic, schema):
+        print(json.dumps({"topic": topic, **printable(schema)}))
+
+    for info, payload in messages(args.input, show_schema if args.schemas else None):
+        if args.schemas:
+            continue
         if args.candump:
             if line := candump(info, payload):
                 print(line)
         else:
-            print(json.dumps(info | {"payload_hex": payload.hex()}))
+            print(json.dumps(info | {"schema": printable(info["schema"]), "payload_hex": payload.hex()}))
 
 
 if __name__ == "__main__":
