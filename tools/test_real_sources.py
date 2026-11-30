@@ -13,6 +13,38 @@ import time
 from decode_live import candump, messages
 
 
+def netlink_attribute(data, attribute):
+    while len(data) >= 4:
+        length, kind = struct.unpack_from("=HH", data)
+        if length < 4 or length > len(data):
+            raise ValueError("invalid netlink attribute")
+        if kind & 0x3fff == attribute:
+            return data[4:length]
+        data = data[(length + 3) & ~3:]
+    return b""
+
+
+def link_kind(interface):
+    header = struct.Struct("=IHHII")
+    link = struct.Struct("=BBHiII")
+    index = socket.if_nametoindex(interface)
+    # RTM_GETLINK with NLM_F_REQUEST, addressed to the kernel.
+    request = header.pack(header.size + link.size, 18, 1, 1, 0)
+    request += link.pack(socket.AF_UNSPEC, 0, 0, index, 0, 0)
+    with socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, socket.NETLINK_ROUTE) as route:
+        route.settimeout(5)
+        route.sendto(request, (0, 0))
+        reply, origin = route.recvfrom(65536)
+    length, message, _, sequence, _ = header.unpack_from(reply)
+    start = header.size + link.size
+    # RTM_NEWLINK reply with nested IFLA_LINKINFO / IFLA_INFO_KIND.
+    if origin != (0, 0) or message != 16 or sequence != 1 or not start <= length <= len(reply):
+        raise ValueError(f"unexpected netlink response for {interface}")
+    if link.unpack_from(reply, header.size)[3] != index:
+        raise ValueError(f"netlink returned the wrong interface for {interface}")
+    return netlink_attribute(netlink_attribute(reply[start:length], 18), 1).rstrip(b"\0")
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--recorder", type=Path, default=Path("target/release/recorder"))
@@ -49,10 +81,7 @@ def main():
                          f'max_payload_bytes=512\ntransform="{port_mode}"\n')
             expected[f"/udp/udp-{port_mode}"] = []
     if args.mode in ("can", "mixed"):
-        found = subprocess.run(["ip", "-details", "-json", "link", "show", "dev", args.interface],
-                               capture_output=True, text=True, check=True, timeout=5)
-        interface = json.loads(found.stdout)
-        if len(interface) != 1 or interface[0].get("linkinfo", {}).get("info_kind") != "vcan":
+        if link_kind(args.interface) != b"vcan":
             cli.error("the E2E sender requires a dedicated Linux vcan interface")
         can = socket.socket(socket.AF_CAN, socket.SOCK_RAW, socket.CAN_RAW)
         can.setsockopt(socket.SOL_CAN_RAW, getattr(socket, "CAN_RAW_FD_FRAMES", 5), 1)

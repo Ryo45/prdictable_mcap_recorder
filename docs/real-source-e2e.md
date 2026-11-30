@@ -48,7 +48,15 @@ target/release/recorder record-live --config configs/live-mixed.toml \
 
 ## ホストで一括検証
 
-ROS 2 の環境 setup と専用 vcan（FD 用 MTU 72）が使えるホストで実行する。権限やネットワーク設定の変更はスクリプトの外で行う。既定は実行可能なモードを実行し、環境不足は `SKIP` とする。`--require-all` は混在を含む全試験の成功を要求する。
+専用 `vcan0` を起動し、CAN FD用にMTUを72に設定してから、引数なしで実行する。
+
+```sh
+./tools/test_live.sh
+```
+
+スクリプトはリリースビルドの後にUDP・CAN・ROS 2単独と3系統混在を実行する。シェルで読み込み済みのROS 2環境を優先する。ホストにROS 2がなければ、既存の `mcap-player-dev:rust-1.91.1-jazzy` をホストネットワークで起動して `vcan0` を参照する。ROS 2の探査範囲はlocalhost、テスト用ドメインは57。結果は毎回新規の `target/live-e2e.*/run/` に保存し、SKIPまたはFAILがあれば非ゼロで終了する。管理者による `vcan0` の準備手順は前節を参照。
+
+直接Runnerを使う場合、実行可能なモードを実行して環境不足を `SKIP` とする。`--require-all` は混在を含む全試験の成功を要求する。
 
 ```sh
 cargo build --release --locked
