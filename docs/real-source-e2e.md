@@ -96,6 +96,16 @@ Fixture スイートは、旧／新 UDP と CAN の同一 Payload 復元、CAN�
 
 ## 2026-11-30の検証結果
 
+### vcan設定後の一括試験
+
+ホストの `vcan0`（MTU 72）と既存Jazzyイメージを使い、`2516dcd` の `./tools/test_live.sh` をSync Writerで実行した。UDP、CAN、ROS 2の単独試験は順に400件、402件、40件を確定し、4試験すべてPASSした。
+
+3系統混在は約10.8秒で5 Channel、4,202件を単一MCAPに確定した。内訳はUDP IdentityとZstdが各1,000件、SocketCANが2,002件、ROS 2 StringとImageが各100件。1・2・4 MiBの画素データを含むCDR、Classical CAN／CAN FD、全Sourceの連番とPayloadを独立Decoderで照合した。全Channelの取得時刻は約9.88秒重複した。Source内の時刻順を維持し、Source間では4件の時刻の逆転を観測した。
+
+既知欠損は意図的なUDP切詰め2件のみ。SIGINT後の最終データ同期、Commit JournalとLoss Ledgerの同期、全Owned Bufferの返却を確認した。独立Verifierの再実行も合格した。[一括結果JSON](real-source-evidence/qualification-2026-11-30/vcan-all.json) · [一括結果CSV](real-source-evidence/qualification-2026-11-30/vcan-all.csv)
+
+### vcan設定前の検証
+
 GitHubの `master` は `f753d7d`。Linux 7.0.0-30-generic、Rust 1.91.1、Python 3.12.3で、`cargo fmt --check`、Clippy、Rust **69テスト**が通過した。ROS 2 SDKなしでビルドした。グループSIGINTのROS Bridge Fixtureは同じテストを基点で実行するとブリッジ分離の検査に失敗し、変更後は最終同期・全Lease返却・独立Verifierまで通過した。
 
 | 試験 | 結果 |
@@ -107,7 +117,7 @@ GitHubの `master` は `f753d7d`。Linux 7.0.0-30-generic、Rust 1.91.1、Python
 | サンドボックスのネイティブ試験 | SKIP。UDP・CANのソケットおよびio_uringは `EPERM`、ROS 2 Pythonモジュールなし |
 | ホスト実CAN・実ROS 2・3系統の実混在 | SKIP。`vcan0` がなく、`rclpy` が未導入。分離したテスト用ネットワーク名前空間の作成も権限不足 |
 
-ホスト本体とは別に、既存Jazzyイメージを追加権限なしで起動して実ROS 2を検証した。ROS 2単独はString 80件＋Image 80件、UDP同時録画はIdentity 1,000件＋Zstd 1,000件＋String 100件＋Image 100件でPASS。Imageは4 byte、1・2・4 MiBの画素データを含むCDRを送信バイトと照合した。UDPの意図的な切詰め2件、グループSIGINT、最後の各同期、全バッファ返却と独立Verifierも確認した。ホストのvcanモジュールは未ロードで、実CANと3系統混在はSKIPのまま。[JazzyのJSON](real-source-evidence/qualification-2026-11-30/docker-jazzy.json) · [JazzyのCSV](real-source-evidence/qualification-2026-11-30/docker-jazzy.csv)
+ホスト本体とは別に、既存Jazzyイメージを追加権限なしで起動して実ROS 2を検証した。ROS 2単独はString 80件＋Image 80件、UDP同時録画はIdentity 1,000件＋Zstd 1,000件＋String 100件＋Image 100件でPASS。Imageは4 byte、1・2・4 MiBの画素データを含むCDRを送信バイトと照合した。UDPの意図的な切詰め2件、グループSIGINT、最後の各同期、全バッファ返却と独立Verifierも確認した。[JazzyのJSON](real-source-evidence/qualification-2026-11-30/docker-jazzy.json) · [JazzyのCSV](real-source-evidence/qualification-2026-11-30/docker-jazzy.csv)
 
 Mockは同じNVMe／ext4、CPU 0–7、2系統×1 MiBで、基点と変更後を交互に各3回測定した。通常ペースでは最終同期込みの中央値が1.0145→1.0156 GB/s、観測最大Queueが12→13枠。短時間高ペースでは1.4163→1.4345 GB/s、最大Queueが64→57枠。基点の短時間高ペース1試行に申告済み欠損が1件あり、変更後は0件。全12試行でVerifier合格、Unknown・破損・期限超過は0。全走行は0.09～0.18秒の入力で、差の原因と持続帯域は未確定。[検証とMock比較のJSON・CSV](real-source-evidence/qualification-2026-11-30)
 

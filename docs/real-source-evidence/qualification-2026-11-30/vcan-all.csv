@@ -1,0 +1,5 @@
+mode,status,writer,reason,log,sigint,committed,known_loss,source_count,queue_peak,cpu_ns,peak_rss_bytes,mcap_bytes,wall_seconds
+udp,PASS,sync,,,True,400,2,2,1,26543042,6111232,58307,2.280625076033175
+can,PASS,sync,,,True,402,0,1,3,25688435,5591040,42920,2.27570784650743
+ros,PASS,sync,,,True,40,0,2,2,51996146,78749696,7346572,2.7569226063787937
+mixed,PASS,sync,,,True,4202,2,5,3,214603171,79130624,7840731,10.808642481453717

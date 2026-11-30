@@ -1,0 +1,88 @@
+[
+  {
+    "status": "PASS",
+    "mode": "udp",
+    "writer": "sync",
+    "sigint": true,
+    "verified": {
+      "committed": 400,
+      "known_loss": 2,
+      "ok": true,
+      "source_count": 2
+    },
+    "queue_peak": 1,
+    "cpu_ns": 26543042,
+    "peak_rss_bytes": 6111232,
+    "mcap_bytes": 58307,
+    "sources": {
+      "/udp/udp-identity": 200,
+      "/udp/udp-zstd": 200
+    },
+    "wall_seconds": 2.280625076033175
+  },
+  {
+    "status": "PASS",
+    "mode": "can",
+    "writer": "sync",
+    "sigint": true,
+    "verified": {
+      "committed": 402,
+      "known_loss": 0,
+      "ok": true,
+      "source_count": 1
+    },
+    "queue_peak": 3,
+    "cpu_ns": 25688435,
+    "peak_rss_bytes": 5591040,
+    "mcap_bytes": 42920,
+    "sources": {
+      "/socketcan/can": 402
+    },
+    "wall_seconds": 2.27570784650743
+  },
+  {
+    "status": "PASS",
+    "mode": "ros",
+    "writer": "sync",
+    "sigint": true,
+    "verified": {
+      "committed": 40,
+      "known_loss": 0,
+      "ok": true,
+      "source_count": 2
+    },
+    "queue_peak": 2,
+    "cpu_ns": 51996146,
+    "peak_rss_bytes": 78749696,
+    "mcap_bytes": 7346572,
+    "sources": {
+      "/record_test/run_37/text": 20,
+      "/record_test/run_37/image": 20
+    },
+    "wall_seconds": 2.7569226063787937
+  },
+  {
+    "status": "PASS",
+    "mode": "mixed",
+    "writer": "sync",
+    "sigint": true,
+    "verified": {
+      "committed": 4202,
+      "known_loss": 2,
+      "ok": true,
+      "source_count": 5
+    },
+    "queue_peak": 3,
+    "cpu_ns": 214603171,
+    "peak_rss_bytes": 79130624,
+    "mcap_bytes": 7840731,
+    "sources": {
+      "/udp/udp-identity": 1000,
+      "/udp/udp-zstd": 1000,
+      "/socketcan/can": 2002,
+      "/record_test/run_87/text": 100,
+      "/record_test/run_87/image": 100
+    },
+    "wall_seconds": 10.808642481453717
+  }
+]
