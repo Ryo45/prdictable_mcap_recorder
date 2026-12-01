@@ -26,6 +26,8 @@ pub enum Command {
     Record(Config),
     /// Record statically configured live sources.
     RecordLive(crate::v2::live::Args),
+    /// Benchmark bounded, prefilled image sources through the live Writer.
+    RecordImages(crate::v2::live::Args),
     /// Verify a live recording independently.
     VerifyLive(crate::v2::live::VerifyArgs),
     /// Show live resource bounds.

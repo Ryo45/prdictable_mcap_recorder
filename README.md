@@ -157,3 +157,5 @@ python3 tools/bench.py --suite ssd --out target/bench-v1-sustained \
 
 - [実行手順と検証結果](docs/real-source-e2e.md)
 - [Ingress・Transform・Codec の仕様](docs/real-source-architecture.md)
+
+画像相当の入力負荷は `./tools/bench_images.sh` で計測できます。Direct MemoryのCopy／BorrowとJazzyのC++ Publisherを使った試験を用意しています。[設定と実行手順](docs/high-bandwidth-generator.md) · [実測結果](docs/high-bandwidth-benchmark.md)

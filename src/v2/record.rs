@@ -222,6 +222,7 @@ fn run(
         .map(|device| device.source.return_delay_us * US)
         .collect();
     let writer = Writer {
+        measure: false,
         trace: trace.as_ref(),
         max_wire_frame: settings.max_wire_frame(),
         start,

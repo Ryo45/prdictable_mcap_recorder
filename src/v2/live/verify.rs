@@ -18,7 +18,7 @@ use crate::{
 
 const MAX_SUMMARY: usize = 2 * 1024 * 1024;
 const MAX_METADATA_RECORD: usize = 2 * 1024 * 1024;
-const MAX_MESSAGE_RECORD: usize = 16 * 1024 * 1024 + 128;
+const MAX_MESSAGE_RECORD: usize = 16 * 1024 * 1024 + 128 * 1024;
 
 #[derive(Deserialize)]
 struct Summary {
@@ -54,6 +54,7 @@ struct Channel {
     encoding: String,
     max_payload_bytes: usize,
     transform_id: Option<u8>,
+    image_crc32: Vec<u32>,
 }
 
 #[derive(Default)]
@@ -260,9 +261,18 @@ fn verify_mcap(
                     !losses.contains(source, sequence)?,
                     "live loss overlaps recorded sequence"
                 );
-                codec::validate(&channel.encoding, &data, channel.max_payload_bytes).with_context(
-                    || format!("invalid payload on stream {source}, sequence {sequence}"),
-                )?;
+                let decoded = codec::decode(&channel.encoding, &data, channel.max_payload_bytes)
+                    .with_context(|| {
+                        format!("invalid payload on stream {source}, sequence {sequence}")
+                    })?;
+                if !channel.image_crc32.is_empty() {
+                    let index = u32::from_le_bytes(data[8..12].try_into()?) as usize;
+                    ensure!(
+                        index as u64 == sequence % channel.image_crc32.len() as u64
+                            && channel.image_crc32[index] == crc32fast::hash(&decoded),
+                        "prefilled image mismatch on stream {source}, sequence {sequence}"
+                    );
+                }
                 ensure!(
                     channel
                         .transform_id
@@ -344,6 +354,7 @@ fn verify_channel(
         ("udp", codec::UDP_ENCODING) => 65_535,
         ("socketcan", codec::CAN_ENCODING) => 64,
         ("ros2", "cdr") => 16 * 1024 * 1024,
+        ("image", codec::IMAGE_ENCODING) => 16 * 1024 * 1024,
         _ => anyhow::bail!("source kind and message encoding disagree"),
     };
     ensure!(
@@ -353,14 +364,53 @@ fn verify_channel(
     let transform_id = match (encoding, metadata.get("transform").map(String::as_str)) {
         (_, None) | ("cdr", Some("identity:1")) => None,
         (_, Some("identity:1")) => Some(0),
-        (codec::UDP_ENCODING | codec::CAN_ENCODING, Some("zstd:1:level=1")) => Some(1),
+        (
+            codec::UDP_ENCODING | codec::CAN_ENCODING | codec::IMAGE_ENCODING,
+            Some("zstd:1:level=1"),
+        ) => Some(1),
         _ => anyhow::bail!("invalid transform metadata for channel encoding"),
     };
+    let mut image_crc32 = Vec::new();
+    if encoding == codec::IMAGE_ENCODING {
+        let width: usize = metadata
+            .get("image_width")
+            .context("missing image width")?
+            .parse()?;
+        let height: usize = metadata
+            .get("image_height")
+            .context("missing image height")?
+            .parse()?;
+        let pixels = width.checked_mul(height);
+        match metadata.get("image_format").map(String::as_str) {
+            Some("rgb8") => ensure!(
+                pixels.and_then(|p| p.checked_mul(3)) == Some(max_payload_bytes),
+                "invalid RGB8 dimensions"
+            ),
+            Some("mono8") => ensure!(
+                pixels == Some(max_payload_bytes),
+                "invalid Mono8 dimensions"
+            ),
+            Some("bytes") => ensure!(width == 0 && height == 0, "invalid opaque image dimensions"),
+            _ => anyhow::bail!("unknown image format"),
+        }
+        image_crc32 = serde_json::from_str(
+            metadata
+                .get("image_crc32")
+                .context("missing prefill image hashes")?,
+        )?;
+        ensure!(
+            (1..=64).contains(&image_crc32.len())
+                && transform_id.is_some()
+                && channel.topic == format!("/image/{}", expected.id),
+            "invalid image registration"
+        );
+    }
     codec::validate_schema(encoding, &schema.0.encoding, &schema.1)?;
     Ok(Channel {
         source,
         encoding: channel.message_encoding.clone(),
         max_payload_bytes,
         transform_id,
+        image_crc32,
     })
 }

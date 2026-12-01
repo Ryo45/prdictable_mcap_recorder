@@ -31,7 +31,20 @@ pub struct WriterReport {
     pub end_elapsed_ns: u64,
     pub bytes_accepted_by_storage: u64,
     pub peak_completion_reorder: u64,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub source_io: Vec<SourceIo>,
     pub error: Option<String>,
+}
+
+#[derive(Default, Serialize)]
+pub struct SourceIo {
+    pub submitted_record_bytes: u64,
+    pub written_record_bytes: u64,
+    pub first_submit_ns: Option<u64>,
+    pub last_submit_ns: Option<u64>,
+    pub last_completion_ns: Option<u64>,
+    pub queue_wait_ns: u64,
+    pub queue_wait_max_ns: u64,
 }
 
 pub struct Writer<'a> {
@@ -42,6 +55,7 @@ pub struct Writer<'a> {
     pub sources: &'a [SourceProgress],
     pub progress: &'a Progress,
     pub max_wire_frame: u64,
+    pub measure: bool,
     pub queue: &'a Queue,
 }
 
@@ -55,6 +69,11 @@ impl Writer<'_> {
         commits: std::fs::File,
     ) -> WriterReport {
         let mut report = WriterReport::default();
+        if self.measure {
+            report
+                .source_io
+                .resize_with(self.sources.len(), SourceIo::default);
+        }
         use rustix::time::ClockId;
         let cpu_start = crate::metrics::cpu_ns(ClockId::ThreadCPUTime);
         let mut durability = match Coordinator::new(
@@ -245,6 +264,17 @@ impl Writer<'_> {
                             continue;
                         }
                         source.submitted.fetch_add(1, Relaxed);
+                        if let Some(io) = report
+                            .source_io
+                            .get_mut(usize::from(request.frame.id.source))
+                        {
+                            let wait = now.saturating_sub(request.frame.queued_ns);
+                            io.first_submit_ns.get_or_insert(now);
+                            io.last_submit_ns = Some(now);
+                            io.submitted_record_bytes += size;
+                            io.queue_wait_ns += wait;
+                            io.queue_wait_max_ns = io.queue_wait_max_ns.max(wait);
+                        }
                         submit_count += 1;
                         bump(&p.in_flight, &p.peak_in_flight, 1);
                         bump(&p.in_flight_bytes, &p.peak_in_flight_bytes, size);
@@ -373,6 +403,10 @@ impl Writer<'_> {
         }
         match completion.result {
             Ok(()) => {
+                if let Some(io) = report.source_io.get_mut(usize::from(id.source)) {
+                    io.written_record_bytes += size;
+                    io.last_completion_ns = Some(now);
+                }
                 self.sources[usize::from(id.source)]
                     .written
                     .fetch_add(1, Relaxed);

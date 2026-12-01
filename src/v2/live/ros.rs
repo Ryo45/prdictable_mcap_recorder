@@ -9,7 +9,7 @@ use anyhow::{Context, Result, ensure};
 
 use super::{
     codec::Metadata,
-    source::{Receipt, SourceBackend},
+    source::{BackendUsage, Receipt, SourceBackend},
 };
 
 pub struct Ros {
@@ -126,6 +126,30 @@ impl SourceBackend for Ros {
                 drops: None,
                 source_unix_ns: (stamp != 0).then_some(stamp),
             }))
+    }
+
+    fn usage(&self) -> Option<BackendUsage> {
+        let path = format!("/proc/{}", self.child.id());
+        let stat = std::fs::read_to_string(format!("{path}/stat")).ok()?;
+        let fields: Vec<_> = stat.rsplit_once(')')?.1.split_whitespace().collect();
+        let ticks = fields.get(11)?.parse::<u64>().ok()? + fields.get(12)?.parse::<u64>().ok()?;
+        let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+        let peak_rss_bytes = std::fs::read_to_string(format!("{path}/status"))
+            .ok()
+            .and_then(|status| {
+                status.lines().find_map(|line| {
+                    line.strip_prefix("VmHWM:")?
+                        .split_whitespace()
+                        .next()?
+                        .parse::<u64>()
+                        .ok()?
+                        .checked_mul(1024)
+                })
+            });
+        Some(BackendUsage {
+            cpu_ns_estimate: (hz > 0).then(|| ticks.saturating_mul(1_000_000_000) / hz as u64),
+            peak_rss_bytes,
+        })
     }
 }
 

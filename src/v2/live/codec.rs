@@ -16,6 +16,9 @@ pub enum Metadata {
         dlc: u8,
     },
     Ros,
+    Image {
+        index: usize,
+    },
 }
 
 pub struct Record<'a> {
@@ -26,10 +29,20 @@ pub struct Record<'a> {
 pub const HEADER: usize = 56;
 pub const UDP_ENCODING: &str = "recorder-udp-v1";
 pub const CAN_ENCODING: &str = "recorder-socketcan-v1";
+pub const IMAGE_ENCODING: &str = "recorder-image-v1";
 
 pub const BINARY_SCHEMA_ENCODING: &str = "recorder-binary-layout-json-v1";
 pub const UDP_SCHEMA: &[u8] = include_bytes!("schemas/recorder-udp-v1.json");
 pub const CAN_SCHEMA: &[u8] = include_bytes!("schemas/recorder-socketcan-v1.json");
+pub const IMAGE_SCHEMA: &[u8] = include_bytes!("schemas/recorder-image-v1.json");
+
+pub fn image_header(header: &mut [u8], size: usize, index: usize, transform: Transform) {
+    header.fill(0);
+    header[0] = 1;
+    header[1] = u8::from(transform == Transform::Zstd);
+    header[4..8].copy_from_slice(&(size as u32).to_le_bytes());
+    header[8..12].copy_from_slice(&(index as u32).to_le_bytes());
+}
 
 pub fn capacity(max: usize, transform: Transform, ros: bool) -> usize {
     if ros {
@@ -103,6 +116,7 @@ pub fn write_envelope<'a>(
             header[16] = dlc;
         }
         Metadata::Ros => unreachable!(),
+        Metadata::Image { index } => header[8..12].copy_from_slice(&(index as u32).to_le_bytes()),
     }
     Ok(body)
 }
@@ -131,6 +145,10 @@ pub fn decode<'a>(
             matches!(bytes[2], 0 | 1) && length <= if bytes[2] == 1 { 64 } else { 8 },
             "invalid CAN length or form"
         ),
+        IMAGE_ENCODING => ensure!(
+            length == max && bytes[2..4] == [0, 0] && bytes[12..HEADER].iter().all(|b| *b == 0),
+            "invalid direct image length or reserved fields"
+        ),
         _ => anyhow::bail!("unsupported live encoding"),
     }
     super::transform::restore(bytes[1], &bytes[HEADER..], length)
@@ -157,10 +175,14 @@ pub fn validate_schema(encoding: &str, schema_encoding: &str, data: &[u8]) -> Re
             b"recorder-socketcan-v1; see real-source-architecture.md".as_slice(),
             CAN_SCHEMA,
         ),
+        IMAGE_ENCODING => (b"".as_slice(), IMAGE_SCHEMA),
         _ => anyhow::bail!("unknown live schema"),
     };
     match schema_encoding {
-        "recorder-binary-v1" => ensure!(data == legacy, "unknown legacy codec schema"),
+        "recorder-binary-v1" => ensure!(
+            !legacy.is_empty() && data == legacy,
+            "unknown legacy codec schema"
+        ),
         BINARY_SCHEMA_ENCODING => {
             let expected: serde_json::Value = serde_json::from_slice(embedded)?;
             let actual: serde_json::Value = serde_json::from_slice(data)?;

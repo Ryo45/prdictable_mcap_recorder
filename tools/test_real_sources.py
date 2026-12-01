@@ -45,6 +45,50 @@ def link_kind(interface):
     return netlink_attribute(netlink_attribute(reply[start:length], 18), 1).rstrip(b"\0")
 
 
+def open_udp():
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as reserve:
+        reserve.bind(("127.0.0.1", 0))
+        port = reserve.getsockname()[1]
+    sender = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sender.bind(("127.0.0.1", 0))
+    return sender, port
+
+
+def open_can(interface):
+    if link_kind(interface) != b"vcan":
+        raise ValueError("the E2E sender requires a dedicated Linux vcan interface")
+    can = socket.socket(socket.AF_CAN, socket.SOCK_RAW, socket.CAN_RAW)
+    try:
+        can.setsockopt(socket.SOL_CAN_RAW, getattr(socket, "CAN_RAW_FD_FRAMES", 5), 1)
+        can.bind((interface,))
+    except OSError:
+        can.close()
+        raise
+    return can
+
+
+def udp_payload(i):
+    return b"" if i == 0 else i.to_bytes(4, "little") + bytes([i % 251]) * (i % 167)
+
+
+def can_frames(i):
+    body = i.to_bytes(4, "little") * 2
+    variants = [
+        (struct.pack("=IB2xB8s", 0x321, 8, 12, body),
+         body, dict(raw_can_id=0x321, fd=False, dlc=12)),
+        (struct.pack("=IBB2x64s", 0x80001234, 12, 3, body + body[:4]),
+         body + body[:4], dict(raw_can_id=0x80001234, fd=True, dlc=None, brs=True, esi=True, eff=True)),
+    ]
+    if i == 0:
+        variants.extend((
+            (struct.pack("=IB3x8s", 0x40000321, 4, b""),
+             b"", dict(raw_can_id=0x40000321, fd=False, dlc=4, rtr=True)),
+            (struct.pack("=IB3x8s", 0x20000004, 8, body),
+             body, dict(raw_can_id=0x20000004, fd=False, dlc=8, error=True)),
+        ))
+    return variants
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--recorder", type=Path, default=Path("target/release/recorder"))
@@ -71,21 +115,13 @@ def main():
     recording_seconds = args.seconds
     if args.mode in ("udp", "udp-ros", "mixed"):
         for port_mode in ("identity", "zstd"):
-            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as reserve:
-                reserve.bind(("127.0.0.1", 0))
-                port = reserve.getsockname()[1]
-            sender = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            sender.bind(("127.0.0.1", 0))
+            sender, port = open_udp()
             udp.append((sender, port))
             parts.append(f'[[sources]]\nid="udp-{port_mode}"\nkind="udp"\nbind="127.0.0.1:{port}"\n'
                          f'max_payload_bytes=512\ntransform="{port_mode}"\n')
             expected[f"/udp/udp-{port_mode}"] = []
     if args.mode in ("can", "mixed"):
-        if link_kind(args.interface) != b"vcan":
-            cli.error("the E2E sender requires a dedicated Linux vcan interface")
-        can = socket.socket(socket.AF_CAN, socket.SOCK_RAW, socket.CAN_RAW)
-        can.setsockopt(socket.SOL_CAN_RAW, getattr(socket, "CAN_RAW_FD_FRAMES", 5), 1)
-        can.bind((args.interface,))
+        can = open_can(args.interface)
         parts.append(f'[[sources]]\nid="can"\nkind="socketcan"\ninterface={json.dumps(args.interface)}\nenable_fd=true\nerror_frames=true\n')
         expected["/socketcan/can"] = []
     if args.mode in ("ros", "udp-ros", "mixed"):
@@ -126,26 +162,12 @@ def main():
                 sender.sendto(bytes(600), ("127.0.0.1", port))
             deadline = time.monotonic()
             for i in range((args.seconds - 2) * 100):
-                payload = b"" if i == 0 else i.to_bytes(4, "little") + bytes([i % 251]) * (i % 167)
+                payload = udp_payload(i)
                 for (sender, port), transform in zip(udp, ("identity", "zstd")):
                     sender.sendto(payload, ("127.0.0.1", port))
                     expected[f"/udp/udp-{transform}"].append(payload)
                 if can:
-                    body = i.to_bytes(4, "little") * 2
-                    variants = [
-                        (struct.pack("=IB2xB8s", 0x321, 8, 12, body),
-                         body, dict(raw_can_id=0x321, fd=False, dlc=12)),
-                        (struct.pack("=IBB2x64s", 0x80001234, 12, 3, body + body[:4]),
-                         body + body[:4], dict(raw_can_id=0x80001234, fd=True, dlc=None, brs=True, esi=True, eff=True)),
-                    ]
-                    if i == 0:
-                        variants.extend((
-                            (struct.pack("=IB3x8s", 0x40000321, 4, b""),
-                             b"", dict(raw_can_id=0x40000321, fd=False, dlc=4, rtr=True)),
-                            (struct.pack("=IB3x8s", 0x20000004, 8, body),
-                             body, dict(raw_can_id=0x20000004, fd=False, dlc=8, error=True)),
-                        ))
-                    for wire, payload, fields in variants:
+                    for wire, payload, fields in can_frames(i):
                         can.send(wire)
                         can_expected.append(dict(eff=False, rtr=False, error=False, brs=False, esi=False) | fields)
                         expected["/socketcan/can"].append(payload)

@@ -1,13 +1,14 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
+use rustix::time::ClockId;
 use serde::Serialize;
 
 use super::codec;
 use super::config::{BackendConfig, SourceConfig};
-use super::source::SourceBackend;
+use super::source::{Receipt, SourceBackend};
 use super::transform::Pipeline;
-use crate::metrics::ns;
+use crate::metrics::{cpu_ns, ns};
 use crate::v2::{
     adapter::{Frame, FrameId, Payload, PublishTime},
     integrity::{Layer, Ledger, Reason, Span},
@@ -21,6 +22,28 @@ use crate::v2::{
 pub(super) struct ReceiveReport {
     kernel_drops_observed: Option<u64>,
     pub(super) receive_error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) metrics: Option<Measurements>,
+}
+
+#[derive(Default, Serialize)]
+pub(super) struct Measurements {
+    pub received_payload_bytes: u64,
+    pub first_receive_ns: Option<u64>,
+    pub last_receive_ns: Option<u64>,
+    pub accepted_payload_bytes: u64,
+    pub last_accepted_ns: Option<u64>,
+    pub accepted_record_bytes: u64,
+    pub transform_input_bytes: u64,
+    pub transform_output_bytes: u64,
+    pub identity_copy_bytes: u64,
+    pub receive_ns: u64,
+    pub transform_ns: u64,
+    pub pool_exhausted: u64,
+    pub queue_full: u64,
+    pub thread_cpu_ns: u64,
+    pub backend_usage: Option<super::source::BackendUsage>,
+    pub generator: Option<super::direct::GeneratorReport>,
 }
 
 pub(super) struct Ingress<'a> {
@@ -29,23 +52,38 @@ pub(super) struct Ingress<'a> {
     pub(super) output_limit_reached: &'a AtomicBool,
     pub(super) remaining_wire_bytes: &'a AtomicU64,
     pub(super) start: Instant,
+    pub(super) input_start_ns: u64,
     pub(super) stop_at_elapsed: Duration,
     pub(super) epoch: u64,
+    pub(super) measure: bool,
+}
+
+pub(super) struct Capture<'a, 'i> {
+    pub ingress: &'i Ingress<'a>,
+    pub source: &'i SourceConfig,
+    pub pool: &'i Pool,
+    pub progress: &'i SourceProgress,
+    pub ledger: Ledger<'i>,
+    pub stream: u16,
+    pub sequence: u64,
 }
 
 impl Ingress<'_> {
-    pub(super) fn run_source(
-        &self,
-        mut backend: Box<dyn SourceBackend>,
-        source: &SourceConfig,
-        stream: usize,
-        pool: &Pool,
-        progress: &SourceProgress,
-        mut ledger: Ledger<'_>,
-    ) -> ReceiveReport {
+    pub fn running(&self) -> bool {
+        self.start.elapsed() < self.stop_at_elapsed
+            && !self.output_limit_reached.load(Relaxed)
+            && !self.progress.stopped()
+            && !crate::stop::REQUESTED.load(Relaxed)
+    }
+}
+
+impl Capture<'_, '_> {
+    pub fn run_source(mut self, mut backend: Box<dyn SourceBackend>) -> ReceiveReport {
         let mut report = ReceiveReport::default();
-        let mut scratch = vec![0; source.max_payload_bytes];
-        let mut transform = match Pipeline::new(source.transform) {
+        let mut metrics = self.ingress.measure.then(Measurements::default);
+        let cpu = self.ingress.measure.then(|| cpu_ns(ClockId::ThreadCPUTime));
+        let mut scratch = vec![0; self.source.max_payload_bytes];
+        let mut pipeline = match Pipeline::new(self.source.transform) {
             Ok(value) => value,
             Err(error) => {
                 report.receive_error = Some(error.to_string());
@@ -53,13 +91,13 @@ impl Ingress<'_> {
             }
         };
         let mut previous_drops = 0_u32;
-        let mut sequence = 0_u64;
-        while self.start.elapsed() < self.stop_at_elapsed
-            && !self.output_limit_reached.load(Relaxed)
-            && !self.progress.stopped()
-            && !crate::stop::REQUESTED.load(Relaxed)
-        {
-            let receipt = match backend.receive(&mut scratch) {
+        while self.ingress.running() {
+            let timer = self.ingress.measure.then(Instant::now);
+            let receipt = backend.receive(&mut scratch);
+            if let Some((metrics, timer)) = metrics.as_mut().zip(timer) {
+                metrics.receive_ns += ns(timer.elapsed());
+            }
+            let receipt = match receipt {
                 Ok(Some(value)) => value,
                 Ok(None) => {
                     let mut descriptor = libc::pollfd {
@@ -76,113 +114,173 @@ impl Ingress<'_> {
                     break;
                 }
             };
-            let now = ns(self.start.elapsed());
+            let now = ns(self.ingress.start.elapsed());
             if let Some(drops) = receipt.drops {
                 *report.kernel_drops_observed.get_or_insert(0) +=
                     u64::from(drops.wrapping_sub(previous_drops));
                 previous_drops = drops;
             }
-            if sequence > u64::from(u32::MAX) {
-                report.receive_error = Some("MCAP sequence space exhausted".into());
+            let Some(id) = self.observe(&mut report, metrics.as_mut(), receipt.length, now) else {
                 break;
-            }
-            let id = FrameId {
-                source: stream as u16,
-                session_epoch: self.epoch,
-                sequence,
             };
-            sequence += 1;
-            progress.generated.fetch_add(1, Relaxed);
             if receipt.truncated {
-                ledger.loss(
-                    Span::frame(id),
+                self.loss(
+                    id,
                     now,
                     Layer::Source,
-                    if matches!(source.backend, BackendConfig::Udp { .. }) {
+                    if matches!(self.source.backend, BackendConfig::Udp { .. }) {
                         Reason::DatagramTruncated
                     } else {
                         Reason::SourcePayloadTooLarge
                     },
-                    false,
                 );
                 continue;
             }
-            let Some((mut lease, _)) = pool.acquire(now) else {
-                ledger.loss(
-                    Span::frame(id),
-                    now,
-                    Layer::Acquisition,
-                    Reason::DmaPoolExhausted,
-                    false,
-                );
+            let Some((lease, _)) = self.pool.acquire(now) else {
+                self.pool_empty(id, now, metrics.as_mut());
                 continue;
             };
-            let record = codec::Record {
-                metadata: receipt.metadata,
-                payload: &scratch[..receipt.length],
-            };
-            let output = lease.bytes_mut();
-            let capacity = output.len();
-            let encoded =
-                codec::write_envelope(&record, source.transform, output).and_then(|body| {
-                    let header_len = capacity - body.len();
-                    Ok(header_len + transform.apply(record.payload, body)?)
-                });
-            let size = match encoded {
-                Ok(size) => size,
-                Err(_) => {
-                    ledger.loss(
-                        Span::frame(id),
-                        now,
-                        Layer::Source,
-                        Reason::TransformFailure,
-                        false,
-                    );
-                    continue;
-                }
-            };
-            let wire = (size + MESSAGE_HEADER_BYTES) as u64;
-            if self
-                .remaining_wire_bytes
-                .fetch_update(Relaxed, Relaxed, |remaining| remaining.checked_sub(wire))
-                .is_err()
-            {
-                ledger.loss(
-                    Span::frame(id),
-                    now,
-                    Layer::Source,
-                    Reason::OutputLimit,
-                    false,
-                );
-                self.output_limit_reached.store(true, Relaxed);
-                break;
-            }
-            if self.queue.push(Job {
-                frame: Frame {
-                    id,
-                    publish_time: receipt
-                        .source_unix_ns
-                        .map_or(PublishTime::SinceSessionStart(now), PublishTime::UnixNs),
-                    captured_ns: now,
-                    queued_ns: ns(self.start.elapsed()),
-                    payload: Payload::Owned(lease),
-                    size,
-                },
-                force_copy: false,
-                retry_copy_ns: 0,
-            }) {
-                progress.accepted.fetch_add(1, Relaxed);
-            } else {
-                self.remaining_wire_bytes.fetch_add(wire, Relaxed);
-                ledger.loss(
-                    Span::frame(id),
-                    now,
-                    Layer::Acquisition,
-                    Reason::QueueFull,
-                    false,
-                );
+            self.encode(
+                id,
+                now,
+                receipt,
+                &scratch,
+                lease,
+                &mut pipeline,
+                metrics.as_mut(),
+            );
+        }
+        if let Some((metrics, cpu)) = metrics.as_mut().zip(cpu) {
+            metrics.thread_cpu_ns = cpu_ns(ClockId::ThreadCPUTime) - cpu;
+            metrics.backend_usage = backend.usage();
+        }
+        report.metrics = metrics;
+        report
+    }
+
+    pub fn observe(
+        &mut self,
+        report: &mut ReceiveReport,
+        metrics: Option<&mut Measurements>,
+        size: usize,
+        now: u64,
+    ) -> Option<FrameId> {
+        if self.sequence > u64::from(u32::MAX) {
+            report.receive_error = Some("MCAP sequence space exhausted".into());
+            return None;
+        }
+        let id = FrameId {
+            source: self.stream,
+            session_epoch: self.ingress.epoch,
+            sequence: self.sequence,
+        };
+        self.sequence += 1;
+        self.progress.generated.fetch_add(1, Relaxed);
+        if let Some(metrics) = metrics {
+            metrics.received_payload_bytes += size as u64;
+            metrics.first_receive_ns.get_or_insert(now);
+            metrics.last_receive_ns = Some(now);
+        }
+        Some(id)
+    }
+
+    pub fn pool_empty(&mut self, id: FrameId, now: u64, metrics: Option<&mut Measurements>) {
+        if let Some(metrics) = metrics {
+            metrics.pool_exhausted += 1;
+        }
+        self.loss(id, now, Layer::Acquisition, Reason::DmaPoolExhausted);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn encode(
+        &mut self,
+        id: FrameId,
+        now: u64,
+        receipt: Receipt,
+        bytes: &[u8],
+        mut lease: crate::v2::pool::Lease,
+        transform: &mut Pipeline,
+        mut metrics: Option<&mut Measurements>,
+    ) {
+        let record = codec::Record {
+            metadata: receipt.metadata,
+            payload: &bytes[..receipt.length],
+        };
+        let output = lease.bytes_mut();
+        let capacity = output.len();
+        let timer = self.ingress.measure.then(Instant::now);
+        let encoded =
+            codec::write_envelope(&record, self.source.transform, output).and_then(|body| {
+                let header_len = capacity - body.len();
+                transform
+                    .apply(record.payload, body)
+                    .map(|size| (header_len, size))
+            });
+        if let Some((metrics, timer)) = metrics.as_deref_mut().zip(timer) {
+            metrics.transform_ns += ns(timer.elapsed());
+            metrics.transform_input_bytes += receipt.length as u64;
+        }
+        let Ok((header, size)) = encoded else {
+            self.loss(id, now, Layer::Source, Reason::TransformFailure);
+            return;
+        };
+        if let Some(metrics) = metrics.as_deref_mut() {
+            metrics.transform_output_bytes += size as u64;
+            if self.source.transform == super::transform::Transform::Identity {
+                metrics.identity_copy_bytes += size as u64;
             }
         }
-        report
+        self.enqueue(
+            Frame {
+                id,
+                publish_time: receipt
+                    .source_unix_ns
+                    .map_or(PublishTime::SinceSessionStart(now), PublishTime::UnixNs),
+                captured_ns: now,
+                queued_ns: ns(self.ingress.start.elapsed()),
+                payload: Payload::Owned(lease),
+                size: header + size,
+            },
+            receipt.length,
+            metrics,
+        );
+    }
+
+    pub fn enqueue(&mut self, frame: Frame, input_size: usize, metrics: Option<&mut Measurements>) {
+        let size = frame.size as u64;
+        let wire = size + MESSAGE_HEADER_BYTES as u64;
+        let (id, now, queued_ns) = (frame.id, frame.captured_ns, frame.queued_ns);
+        if self
+            .ingress
+            .remaining_wire_bytes
+            .fetch_update(Relaxed, Relaxed, |remaining| remaining.checked_sub(wire))
+            .is_err()
+        {
+            self.loss(id, now, Layer::Source, Reason::OutputLimit);
+            self.ingress.output_limit_reached.store(true, Relaxed);
+            return;
+        }
+        if self.ingress.queue.push(Job {
+            frame,
+            force_copy: false,
+            retry_copy_ns: 0,
+        }) {
+            self.progress.accepted.fetch_add(1, Relaxed);
+            if let Some(metrics) = metrics {
+                metrics.accepted_payload_bytes += input_size as u64;
+                metrics.accepted_record_bytes += size;
+                metrics.last_accepted_ns = Some(queued_ns);
+            }
+        } else {
+            self.ingress.remaining_wire_bytes.fetch_add(wire, Relaxed);
+            if let Some(metrics) = metrics {
+                metrics.queue_full += 1;
+            }
+            self.loss(id, now, Layer::Acquisition, Reason::QueueFull);
+        }
+    }
+
+    fn loss(&mut self, id: FrameId, now: u64, layer: Layer, reason: Reason) {
+        self.ledger.loss(Span::frame(id), now, layer, reason, false);
     }
 }

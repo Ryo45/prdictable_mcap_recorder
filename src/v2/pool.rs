@@ -191,9 +191,27 @@ impl Pool {
     }
 
     pub fn acquire(&self, now: u64) -> Option<(Lease, usize)> {
+        self.acquire_slot(None, now)
+    }
+
+    pub(super) fn initialize(&self, mut fill: impl FnMut(usize, &mut [u8])) {
+        let mut state = self.0.state.lock().unwrap();
+        assert!(state.marks.iter().all(|mark| mark.generation == 0));
+        for slot in &mut state.available {
+            fill(slot.id, &mut slot.bytes);
+        }
+    }
+
+    pub(super) fn acquire_slot(&self, index: Option<usize>, now: u64) -> Option<(Lease, usize)> {
         let mut state = self.0.state.lock().unwrap();
         state.reap(now);
-        let slot = state.available.pop()?;
+        let slot = match index {
+            None => state.available.pop()?,
+            Some(id) => {
+                let index = state.available.iter().position(|slot| slot.id == id)?;
+                state.available.swap_remove(index)
+            }
+        };
         let mark = &mut state.marks[slot.id];
         assert!(matches!(mark.phase, Phase::Available));
         mark.generation = mark

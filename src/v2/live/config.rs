@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 
-use super::{codec, transform::Transform};
+use super::{codec, direct, transform::Transform};
 use crate::v2::{
     config::{Durability, Record, Settings, WriterMode},
     layout::MESSAGE_HEADER_BYTES,
@@ -43,6 +43,7 @@ struct InputSource {
     buffers: usize,
     #[serde(default)]
     transform: Transform,
+    image: Option<direct::Config>,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -51,6 +52,7 @@ enum InputKind {
     Udp,
     SocketCan,
     Ros2,
+    Image,
 }
 
 fn default_buffer_count() -> usize {
@@ -73,6 +75,7 @@ pub(super) struct SourceConfig {
 }
 
 pub(super) enum BackendConfig {
+    Image(direct::Config),
     Udp {
         bind: SocketAddr,
     },
@@ -92,6 +95,7 @@ pub(super) enum BackendConfig {
 impl BackendConfig {
     pub fn name(&self) -> &'static str {
         match self {
+            Self::Image(_) => "image",
             Self::Udp { .. } => "udp",
             Self::SocketCan { .. } => "socketcan",
             Self::Ros2 { .. } => "ros2",
@@ -110,11 +114,20 @@ impl SourceConfig {
 }
 
 impl InputSource {
-    fn validate(self) -> Result<SourceConfig> {
+    fn validate(self, images: bool) -> Result<SourceConfig> {
+        ensure!(
+            self.image.is_none() || matches!(self.kind, InputKind::Image),
+            "image settings require an image source"
+        );
         let max_payload_bytes = match self.kind {
             InputKind::Udp => self.max_payload_bytes.unwrap_or(65_535),
             InputKind::SocketCan => 64,
             InputKind::Ros2 => self.max_payload_bytes.unwrap_or(1024 * 1024),
+            InputKind::Image => self
+                .image
+                .as_ref()
+                .context("missing image settings")?
+                .payload_bytes()?,
         };
         ensure!(
             (1..=4096).contains(&self.buffers)
@@ -122,6 +135,20 @@ impl InputSource {
             "invalid source bounds"
         );
         let backend = match self.kind {
+            InputKind::Image => {
+                ensure!(images, "image sources require record-images");
+                let image = self.image.unwrap();
+                ensure!(
+                    self.max_payload_bytes.is_none(),
+                    "image dimensions define the payload size"
+                );
+                ensure!(
+                    !image.borrowed()
+                        || (image.frames == self.buffers && self.transform == Transform::Identity),
+                    "borrow requires identity and buffers equal to image.frames"
+                );
+                BackendConfig::Image(image)
+            }
             InputKind::Udp => {
                 ensure!(
                     max_payload_bytes <= 65_535,
@@ -178,7 +205,7 @@ impl InputSource {
 }
 
 impl LiveConfig {
-    pub fn load(path: &Path) -> Result<Self> {
+    pub fn load(path: &Path, images: bool) -> Result<Self> {
         let input: InputConfig = toml::from_str(&std::fs::read_to_string(path)?)?;
         ensure!(
             (1..=32).contains(&input.sources.len()),
@@ -197,8 +224,15 @@ impl LiveConfig {
                     && ids.insert(source.id.clone()),
                 "invalid or duplicate source ID"
             );
-            sources.push(source.validate()?);
+            sources.push(source.validate(images)?);
         }
+        ensure!(
+            !images
+                || sources
+                    .iter()
+                    .any(|s| matches!(s.backend, BackendConfig::Image(_))),
+            "record-images requires at least one direct image source"
+        );
         let mut settings = Settings {
             record: input.record,
             durability: input.durability,
@@ -232,11 +266,22 @@ impl LiveConfig {
                 && d.max_pending_bytes >= max_wire_message_bytes,
             "invalid recording or durability bounds"
         );
+        ensure!(
+            r.max_borrowed_in_flight > 0
+                || !sources.iter().any(
+                    |source| matches!(&source.backend, BackendConfig::Image(cfg) if cfg.borrowed())
+                ),
+            "borrowed image input requires a positive max_borrowed_in_flight"
+        );
         let estimated_local_bytes = sources
             .iter()
             .map(|s| {
                 s.record_capacity() as u64 * s.buffer_count as u64
-                    + s.max_payload_bytes as u64
+                    + match &s.backend {
+                        BackendConfig::Image(image) if image.borrowed() => 0,
+                        BackendConfig::Image(image) => (image.frames * s.max_payload_bytes) as u64,
+                        _ => s.max_payload_bytes as u64,
+                    }
                     + 3 * 1024 * 1024
             })
             .sum::<u64>()

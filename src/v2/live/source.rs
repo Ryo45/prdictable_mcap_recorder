@@ -9,11 +9,21 @@ use super::{
     transform::Transform,
 };
 use crate::v2::layout::ChannelRegistration;
+use crate::v2::pool::Pool;
 
 /// One reader owns the descriptor and fills its caller's bounded receive buffer.
 pub(super) trait SourceBackend: Send {
     fn descriptor(&self) -> RawFd;
     fn receive(&mut self, bytes: &mut [u8]) -> Result<Option<Receipt>>;
+    fn usage(&self) -> Option<BackendUsage> {
+        None
+    }
+}
+
+#[derive(serde::Serialize)]
+pub(super) struct BackendUsage {
+    pub cpu_ns_estimate: Option<u64>,
+    pub peak_rss_bytes: Option<u64>,
 }
 
 pub(super) struct Receipt {
@@ -24,11 +34,18 @@ pub(super) struct Receipt {
     pub source_unix_ns: Option<u64>,
 }
 
+pub(super) enum Input {
+    Network(Box<dyn SourceBackend>),
+    Images(super::direct::Images),
+}
+
 pub(super) fn open(
     source: &SourceConfig,
     stream: usize,
     epoch: u64,
-) -> Result<(Box<dyn SourceBackend>, ChannelRegistration)> {
+    pool: &Pool,
+    seed: u64,
+) -> Result<(Input, ChannelRegistration)> {
     let transform = match source.transform {
         Transform::Identity => "identity:1",
         Transform::Zstd => "zstd:1:level=1",
@@ -51,8 +68,32 @@ pub(super) fn open(
         ("transform".into(), transform.into()),
     ]);
     match &source.backend {
+        BackendConfig::Image(config) => {
+            let images = super::direct::Images::prepare(
+                config,
+                pool,
+                source.max_payload_bytes,
+                stream,
+                seed,
+            )?;
+            metadata.insert("image_width".into(), config.width.to_string());
+            metadata.insert("image_height".into(), config.height.to_string());
+            metadata.insert("image_format".into(), config.format().into());
+            metadata.insert("image_crc32".into(), serde_json::to_string(&images.hashes)?);
+            Ok((
+                Input::Images(images),
+                ChannelRegistration {
+                    topic: format!("/image/{}", source.id),
+                    schema_name: "recorder.PrefilledImageV1".into(),
+                    schema_encoding: codec::BINARY_SCHEMA_ENCODING.into(),
+                    schema: codec::IMAGE_SCHEMA.to_vec(),
+                    encoding: codec::IMAGE_ENCODING.into(),
+                    metadata,
+                },
+            ))
+        }
         BackendConfig::Udp { bind } => Ok((
-            Box::new(network::Udp::open(*bind)?),
+            Input::Network(Box::new(network::Udp::open(*bind)?)),
             ChannelRegistration {
                 topic: format!("/udp/{}", source.id),
                 schema_name: "recorder.UdpDatagramV1".into(),
@@ -69,7 +110,11 @@ pub(super) fn open(
         } => {
             metadata.insert("interface".into(), interface.clone());
             Ok((
-                Box::new(network::Can::open(interface, *enable_fd, *error_frames)?),
+                Input::Network(Box::new(network::Can::open(
+                    interface,
+                    *enable_fd,
+                    *error_frames,
+                )?)),
                 ChannelRegistration {
                     topic: format!("/socketcan/{}", source.id),
                     schema_name: "recorder.SocketCanV1".into(),
@@ -98,7 +143,7 @@ pub(super) fn open(
                 "installed_ros2_msg_definitions".into(),
             );
             Ok((
-                Box::new(backend),
+                Input::Network(Box::new(backend)),
                 ChannelRegistration {
                     topic: topic.clone(),
                     schema_name: message_type.clone(),

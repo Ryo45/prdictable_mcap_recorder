@@ -1,0 +1,23 @@
+# 2 × 640 × 480 RGB8 × 30 fps ≈ 55.3 MB/s. Run for one second.
+[record]
+writer = "sync"
+queue_capacity = 12
+memory_budget_bytes = 134217728
+max_output_bytes = 67108864
+commit_bytes = 16777216
+max_borrowed_in_flight = 4
+
+[durability]
+mode = "overlap"
+
+[[sources]]
+id = "front"
+kind = "image"
+buffers = 8
+image = { width = 640, height = 480, format = "rgb8", mode = "copy", pattern = "random", frames = 16, fps = 30 }
+
+[[sources]]
+id = "rear"
+kind = "image"
+buffers = 16
+image = { width = 640, height = 480, format = "rgb8", mode = "borrow", pattern = "random", frames = 16, fps = 30, phase_us = 16667 }

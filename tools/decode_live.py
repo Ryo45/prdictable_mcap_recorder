@@ -71,6 +71,8 @@ def decode(encoding, payload):
                     fd=bool(a), eff=bool(can_id & 0x80000000), rtr=bool(can_id & 0x40000000),
                     error=bool(can_id & 0x20000000), fd_flags=b, brs=bool(b & 1), esi=bool(b & 2),
                     dlc=payload[16] if payload[16] != 255 else None)
+    elif encoding == "recorder-image-v1":
+        info["dataset_index"], = struct.unpack_from("<I", payload, 8)
     else:
         raise ValueError(f"unknown encoding {encoding}")
     return info, body
@@ -169,7 +171,7 @@ def candump(info, payload):
 
 
 def check_schema(encoding, schema):
-    if encoding not in ("recorder-udp-v1", "recorder-socketcan-v1"):
+    if encoding not in ("recorder-udp-v1", "recorder-socketcan-v1", "recorder-image-v1"):
         return
     if schema["encoding"] == "recorder-binary-v1":
         if not schema["data"].startswith(encoding.encode() + b";"):

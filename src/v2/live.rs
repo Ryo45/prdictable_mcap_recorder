@@ -1,5 +1,6 @@
 mod codec;
 mod config;
+mod direct;
 mod ingress;
 mod loss_index;
 mod network;
@@ -20,7 +21,7 @@ use anyhow::{Context, Result, ensure};
 use serde_json::json;
 
 use self::config::LiveConfig;
-use self::ingress::Ingress;
+use self::ingress::{Capture, Ingress};
 use super::{
     Clock,
     integrity::{Ledger, Monitor, MonitorFiles},
@@ -46,6 +47,9 @@ pub struct Args {
     duration_sec: u64,
     #[arg(long)]
     allow_large_output: bool,
+    /// Collect per-source benchmark counters and timing.
+    #[arg(long)]
+    measure: bool,
 }
 
 #[derive(clap::Args)]
@@ -61,7 +65,7 @@ pub struct VerifyArgs {
 }
 
 pub fn plan(args: PlanArgs) -> Result<()> {
-    let config = LiveConfig::load(&args.config)?;
+    let config = LiveConfig::load(&args.config, false)?;
     println!(
         "{}",
         json!({"verdict":"Unknown","reason":"external arrival and storage bounds are unqualified",
@@ -73,12 +77,21 @@ pub fn plan(args: PlanArgs) -> Result<()> {
 }
 
 pub fn run(args: Args) -> Result<()> {
+    run_recording(args, false)
+}
+
+pub fn run_images(args: Args) -> Result<()> {
+    run_recording(args, true)
+}
+
+fn run_recording(args: Args, direct: bool) -> Result<()> {
     let LiveConfig {
         settings,
         sources: source_configs,
         estimated_local_bytes,
         max_wire_message_bytes,
-    } = LiveConfig::load(&args.config)?;
+    } = LiveConfig::load(&args.config, direct)?;
+    let measure = direct || args.measure;
     let cpu_start = crate::metrics::cpu_ns(rustix::time::ClockId::ProcessCPUTime);
     ensure!(
         (1..=3600).contains(&args.duration_sec),
@@ -109,24 +122,9 @@ pub fn run(args: Args) -> Result<()> {
     super::storage::probe(settings.record.writer)?;
     crate::stop::install()?;
     let start = Instant::now();
+    let monotonic = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
+    let monotonic_ns = monotonic.tv_sec as u64 * 1_000_000_000 + monotonic.tv_nsec as u64;
     let epoch = u64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos())?;
-    let (backends, registrations): (Vec<_>, Vec<_>) = source_configs
-        .iter()
-        .enumerate()
-        .map(|(i, source)| {
-            source::open(source, i, epoch).with_context(|| format!("open source {}", source.id))
-        })
-        .collect::<Result<Vec<_>>>()?
-        .into_iter()
-        .unzip();
-    let (layout, preamble) = Layout::live(&registrations, epoch)?;
-    let remaining_wire_bytes = AtomicU64::new(
-        settings
-            .record
-            .max_output_bytes
-            .checked_sub((preamble.len() + TAIL_BYTES) as u64)
-            .context("output budget does not fit MCAP metadata")?,
-    );
     let clock = Clock::default();
     let pools = source_configs
         .iter()
@@ -142,6 +140,24 @@ pub fn run(args: Args) -> Result<()> {
             )
         })
         .collect::<Result<Vec<_>>>()?;
+    let (backends, registrations): (Vec<_>, Vec<_>) = source_configs
+        .iter()
+        .enumerate()
+        .map(|(i, source)| {
+            source::open(source, i, epoch, &pools[i], settings.record.seed)
+                .with_context(|| format!("open source {}", source.id))
+        })
+        .collect::<Result<Vec<_>>>()?
+        .into_iter()
+        .unzip();
+    let (layout, preamble) = Layout::live(&registrations, epoch)?;
+    let remaining_wire_bytes = AtomicU64::new(
+        settings
+            .record
+            .max_output_bytes
+            .checked_sub((preamble.len() + TAIL_BYTES) as u64)
+            .context("output budget does not fit MCAP metadata")?,
+    );
     let file = create_new(&output.data)?;
     let commits = create_new(&commits_path)?;
     let files = MonitorFiles {
@@ -167,6 +183,7 @@ pub fn run(args: Args) -> Result<()> {
         progress: &progress,
         queue: &queue,
         max_wire_frame: max_wire_message_bytes,
+        measure,
     };
     let live_pools: Vec<_> = source_configs
         .iter()
@@ -183,17 +200,22 @@ pub fn run(args: Args) -> Result<()> {
         progress: &progress,
         queue: &queue,
     };
+    let input_start = start.elapsed();
+    let record_cpu_start =
+        measure.then(|| crate::metrics::cpu_ns(rustix::time::ClockId::ProcessCPUTime));
     let ingress = Ingress {
         queue: &queue,
         progress: &progress,
         output_limit_reached: &output_limit_reached,
         remaining_wire_bytes: &remaining_wire_bytes,
-        stop_at_elapsed: start.elapsed() + Duration::from_secs(args.duration_sec),
+        stop_at_elapsed: input_start + Duration::from_secs(args.duration_sec),
+        input_start_ns: ns(input_start),
         start,
         epoch,
+        measure,
     };
     let (sender, receiver) = mpsc::sync_channel(settings.record.loss_queue_capacity);
-    let (writer_report, monitor_report, captures) = std::thread::scope(|scope| {
+    let (writer_report, monitor_report, captures, input_end) = std::thread::scope(|scope| {
         let monitor = scope.spawn(|| monitor.run(receiver, files));
         let writer_ledger = Ledger::new(sender.clone(), &progress, &sources);
         let writer = scope.spawn(|| match Backend::for_recording(&settings, Some(file)) {
@@ -211,28 +233,54 @@ pub fn run(args: Args) -> Result<()> {
             let ledger = Ledger::new(sender.clone(), &progress, &sources);
             let (ingress, cfg, pool, source) =
                 (&ingress, &source_configs[i], &pools[i], &sources[i]);
-            handles
-                .push(scope.spawn(move || ingress.run_source(input, cfg, i, pool, source, ledger)));
+            handles.push(scope.spawn(move || {
+                let capture = Capture {
+                    ingress,
+                    source: cfg,
+                    pool,
+                    progress: source,
+                    ledger,
+                    stream: i as u16,
+                    sequence: 0,
+                };
+                match input {
+                    source::Input::Network(backend) => capture.run_source(backend),
+                    source::Input::Images(images) => images.run(capture),
+                }
+            }));
         }
         drop(sender);
         let captures = handles
             .into_iter()
             .map(|handle| handle.join().unwrap())
             .collect::<Vec<_>>();
+        let input_end = start.elapsed();
         queue.close();
-        (writer.join().unwrap(), monitor.join().unwrap(), captures)
+        (
+            writer.join().unwrap(),
+            monitor.join().unwrap(),
+            captures,
+            input_end,
+        )
     });
     let mut rows = Vec::new();
     let mut consistent = true;
-    for ((config, source), receive) in source_configs.iter().zip(&sources).zip(captures) {
+    for (index, ((config, source), receive)) in source_configs
+        .iter()
+        .zip(&sources)
+        .zip(captures)
+        .enumerate()
+    {
         let counts = source.report();
         consistent &= receive.receive_error.is_none()
             && counts.unknown == 0
             && counts.generated == counts.accepted + counts.before_accept_loss
             && counts.accepted == counts.committed + counts.after_accept_loss;
-        rows.push(
-            json!({"id":config.id,"source_kind":config.backend.name(),"counts":counts,"receive":receive}),
-        );
+        let mut row = json!({"id":config.id,"source_kind":config.backend.name(),"counts":counts,"receive":receive});
+        if measure {
+            row["pool"] = json!(pools[index].report(ns(start.elapsed())));
+        }
+        rows.push(row);
     }
     let returned = progress.in_flight.load(Relaxed) == 0
         && queue.snapshot().depth == 0
@@ -247,7 +295,7 @@ pub fn run(args: Args) -> Result<()> {
         && writer_report.durability.journal_synced
         && monitor_report.loss_synced
         && progress.journal_failures.load(Relaxed) == 0;
-    let result = json!({"live_version":1,"ok":ok,"session_epoch":epoch,"sources":rows,"writer":writer_report,
+    let mut result = json!({"live_version":1,"ok":ok,"session_epoch":epoch,"sources":rows,"writer":writer_report,
         "durability":writer_report.durability,"loss_log_synced":monitor_report.loss_synced,"all_resources_returned":returned,
         "journal_failures":progress.journal_failures.load(Relaxed),
         "queue_peak":queue.snapshot().peak,"memory_estimate":estimated_local_bytes,
@@ -255,6 +303,21 @@ pub fn run(args: Args) -> Result<()> {
         "committed_payload_bytes":progress.committed_bytes.load(Relaxed),
         "cpu_ns":crate::metrics::cpu_ns(rustix::time::ClockId::ProcessCPUTime)-cpu_start,
         "output_limit_reached":output_limit_reached.load(Relaxed)});
+    if measure {
+        result["measurement"] = json!({"session_start_monotonic_ns":monotonic_ns,
+            "input_start_ns":ns(input_start), "input_end_ns":ns(input_end),
+            "records_synced_at_ns":writer_report.end_elapsed_ns,
+            "recorder_cpu_ns": crate::metrics::cpu_ns(rustix::time::ClockId::ProcessCPUTime) - record_cpu_start.unwrap(),
+            "written_record_bytes":progress.written_bytes.load(Relaxed),
+            "written_wire_bytes":progress.written_wire_bytes.load(Relaxed),
+            "peak_in_flight":progress.peak_in_flight.load(Relaxed),
+            "peak_borrowed_in_flight":progress.peak_borrowed_in_flight.load(Relaxed),
+            "copyout_bytes":progress.copy_bytes.load(Relaxed),
+            "queue_wait_ns":progress.queue_wait.lock().unwrap().summary(),
+            "io_ns":progress.submit_to_complete.lock().unwrap().summary(),
+            "sync_ns":progress.sync_time.lock().unwrap().summary(),
+            "monitor_cpu_ns":monitor_report.monitor_cpu_ns});
+    }
     serde_json::to_writer_pretty(&mut summary, &result)?;
     summary.sync_data()?;
     ensure!(
