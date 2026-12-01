@@ -48,4 +48,4 @@ Direct Memoryの乱数RGB8は1枚6,220,800 bytes。8系統×80 fpsで、目標�
 
 `--frames-per-source` は各Sourceの予定件数を固定する。実行時間と出力バイト上限は安全上限として機能し、予定した負荷全体がバイト上限内であることを起動前に検査する。提示帯域は予定入力窓を分母とし、最後の実提示が遅れた場合はその分を延長する。速度条件のほか、各Sourceの提示・受理・確定件数が予定と一致し、スケジュール抜け、欠損、Unknownがゼロであることを確認する。確定帯域の分母は入力開始から最終データ同期とJournal確定まで。上記に `--min-durable-bps 3940000000` を加えると確定帯域も合格条件になり、この録画先では不合格となる。
 
-fmt、Clippy、Rust回帰71件が合格。ホストの既存JazzyとvcanでUDP、CAN、ROS 2、3系統混在の実入力E2Eが合格し、UDPの意図的な切詰めも照合した。io_uringはホストで実行した。試行ディレクトリには既存スクリプトが設定、入力条件、RecorderとVerifierの結果、Source別CSVを保存する。公開する計測値は以下に記録した。 [計測JSON](receiver-capacity-results.json) · [Source別CSV](receiver-capacity-sources.csv)
+fmt、Clippy、Rust回帰71件が合格。ホストの既存JazzyとvcanでUDP、CAN、ROS 2、3系統混在の実入力E2Eが合格し、UDPの意図的な切詰めも照合した。io_uringはホストで実行した。試行ディレクトリには既存スクリプトが設定、入力条件、RecorderとVerifierの結果、Source別CSVを保存する。 [計測JSON](receiver-capacity-results.json) · [Source別CSV](receiver-capacity-sources.csv) · [WriterのCRCとSSDの追試](receiver-storage-followup.md)
