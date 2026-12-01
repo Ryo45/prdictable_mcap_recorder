@@ -25,13 +25,13 @@ id = "copy"
 kind = "image"
 buffers = 4
 transform = "zstd"
-image = {width=64, height=32, format="rgb8", mode="copy", pattern="constant", frames=4, fps=20}
+image = {width=64, height=32, format="rgb8", mode="copy", pattern="constant", frames=4, fps=20, offer_limit=4}
 
 [[sources]]
 id = "borrow"
 kind = "image"
 buffers = 4
-image = {width=64, height=32, format="mono8", mode="borrow", pattern="random", frames=4, fps=20}
+image = {width=64, height=32, format="mono8", mode="borrow", pattern="random", frames=4, fps=20, offer_limit=4}
 "#;
     fs::write(temp.path().join("config.toml"), config).unwrap();
     let args = [
@@ -57,6 +57,13 @@ image = {width=64, height=32, format="mono8", mode="borrow", pattern="random", f
     assert_eq!(summary["loss_log_synced"], true);
     assert_eq!(summary["writer"]["final_sync"], true);
     assert_eq!(summary["durability"]["journal_synced"], true);
+    for source in summary["sources"].as_array().unwrap() {
+        assert_eq!(source["counts"]["committed"], 4);
+        assert_eq!(
+            source["receive"]["metrics"]["generator"]["missed_schedule"],
+            0
+        );
+    }
     let intervals = summary["durability"]["sync_intervals"].as_array().unwrap();
     assert_eq!(
         intervals.len() as u64,

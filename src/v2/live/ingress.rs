@@ -7,14 +7,14 @@ use serde::Serialize;
 use super::codec;
 use super::config::{BackendConfig, SourceConfig};
 use super::source::{Receipt, SourceBackend};
-use super::transform::Pipeline;
+use super::transform::{Pipeline, Transform};
 use crate::metrics::{cpu_ns, ns};
 use crate::v2::{
     adapter::{Frame, FrameId, Payload, PublishTime},
     integrity::{Layer, Ledger, Reason, Span},
     layout::MESSAGE_HEADER_BYTES,
     metrics::{Progress, SourceProgress},
-    pool::Pool,
+    pool::{Lease, Pool},
     queue::{Job, Queue},
 };
 
@@ -83,6 +83,12 @@ impl Capture<'_, '_> {
         let mut metrics = self.ingress.measure.then(Measurements::default);
         let cpu = self.ingress.measure.then(|| cpu_ns(ClockId::ThreadCPUTime));
         let mut scratch = vec![0; self.source.max_payload_bytes];
+        let identity = self.source.transform == Transform::Identity;
+        let prefix = if matches!(self.source.backend, BackendConfig::Ros2 { .. }) {
+            0
+        } else {
+            codec::HEADER
+        };
         let mut pipeline = match Pipeline::new(self.source.transform) {
             Ok(value) => value,
             Err(error) => {
@@ -91,15 +97,33 @@ impl Capture<'_, '_> {
             }
         };
         let mut previous_drops = 0_u32;
+        let mut receive_lease = None;
         while self.ingress.running() {
+            if identity && !backend.has_partial_payload() {
+                receive_lease = self
+                    .pool
+                    .acquire(ns(self.ingress.start.elapsed()))
+                    .map(|(lease, _)| lease);
+            }
+            // When the pool is full, consume and classify the record using the
+            // same bounded scratch path. A split pipe payload keeps its first
+            // destination even if a lease becomes available during the read.
+            let destination = receive_lease
+                .as_mut()
+                .map_or(scratch.as_mut_slice(), |lease| {
+                    &mut lease.bytes_mut()[prefix..]
+                });
             let timer = self.ingress.measure.then(Instant::now);
-            let receipt = backend.receive(&mut scratch);
+            let receipt = backend.receive(destination);
             if let Some((metrics, timer)) = metrics.as_mut().zip(timer) {
                 metrics.receive_ns += ns(timer.elapsed());
             }
             let receipt = match receipt {
                 Ok(Some(value)) => value,
                 Ok(None) => {
+                    if !backend.has_partial_payload() {
+                        drop(receive_lease.take());
+                    }
                     let mut descriptor = libc::pollfd {
                         fd: backend.descriptor(),
                         events: libc::POLLIN,
@@ -114,6 +138,7 @@ impl Capture<'_, '_> {
                     break;
                 }
             };
+            let lease = receive_lease.take();
             let now = ns(self.ingress.start.elapsed());
             if let Some(drops) = receipt.drops {
                 *report.kernel_drops_observed.get_or_insert(0) +=
@@ -136,6 +161,31 @@ impl Capture<'_, '_> {
                 );
                 continue;
             }
+            if let Some(mut lease) = lease {
+                let size = prefix + receipt.length;
+                let timer = self.ingress.measure.then(Instant::now);
+                let encoded = codec::write_envelope(
+                    receipt.metadata,
+                    receipt.length,
+                    Transform::Identity,
+                    lease.bytes_mut(),
+                );
+                if let Some((metrics, timer)) = metrics.as_mut().zip(timer) {
+                    metrics.transform_ns += ns(timer.elapsed());
+                    metrics.transform_input_bytes += receipt.length as u64;
+                    if encoded.is_ok() {
+                        metrics.transform_output_bytes += receipt.length as u64;
+                    }
+                }
+                if encoded.is_ok() {
+                    self.enqueue_received(id, now, receipt, lease, size, metrics.as_mut());
+                } else {
+                    self.loss(id, now, Layer::Source, Reason::TransformFailure);
+                }
+                continue;
+            }
+            // A lease may have returned during a fragmented receive into
+            // scratch. One copy in that case preserves the completed record.
             let Some((lease, _)) = self.pool.acquire(now) else {
                 self.pool_empty(id, now, metrics.as_mut());
                 continue;
@@ -198,24 +248,25 @@ impl Capture<'_, '_> {
         now: u64,
         receipt: Receipt,
         bytes: &[u8],
-        mut lease: crate::v2::pool::Lease,
+        mut lease: Lease,
         transform: &mut Pipeline,
         mut metrics: Option<&mut Measurements>,
     ) {
-        let record = codec::Record {
-            metadata: receipt.metadata,
-            payload: &bytes[..receipt.length],
-        };
         let output = lease.bytes_mut();
         let capacity = output.len();
         let timer = self.ingress.measure.then(Instant::now);
-        let encoded =
-            codec::write_envelope(&record, self.source.transform, output).and_then(|body| {
-                let header_len = capacity - body.len();
-                transform
-                    .apply(record.payload, body)
-                    .map(|size| (header_len, size))
-            });
+        let encoded = codec::write_envelope(
+            receipt.metadata,
+            receipt.length,
+            self.source.transform,
+            output,
+        )
+        .and_then(|body| {
+            let header_len = capacity - body.len();
+            transform
+                .apply(&bytes[..receipt.length], body)
+                .map(|size| (header_len, size))
+        });
         if let Some((metrics, timer)) = metrics.as_deref_mut().zip(timer) {
             metrics.transform_ns += ns(timer.elapsed());
             metrics.transform_input_bytes += receipt.length as u64;
@@ -226,10 +277,23 @@ impl Capture<'_, '_> {
         };
         if let Some(metrics) = metrics.as_deref_mut() {
             metrics.transform_output_bytes += size as u64;
-            if self.source.transform == super::transform::Transform::Identity {
+            if self.source.transform == Transform::Identity {
                 metrics.identity_copy_bytes += size as u64;
             }
         }
+        self.enqueue_received(id, now, receipt, lease, header + size, metrics);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn enqueue_received(
+        &mut self,
+        id: FrameId,
+        now: u64,
+        receipt: Receipt,
+        lease: Lease,
+        size: usize,
+        metrics: Option<&mut Measurements>,
+    ) {
         self.enqueue(
             Frame {
                 id,
@@ -239,7 +303,7 @@ impl Capture<'_, '_> {
                 captured_ns: now,
                 queued_ns: ns(self.ingress.start.elapsed()),
                 payload: Payload::Owned(lease),
-                size: header + size,
+                size,
             },
             receipt.length,
             metrics,

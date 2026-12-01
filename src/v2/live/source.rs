@@ -15,6 +15,10 @@ use crate::v2::pool::Pool;
 pub(super) trait SourceBackend: Send {
     fn descriptor(&self) -> RawFd;
     fn receive(&mut self, bytes: &mut [u8]) -> Result<Option<Receipt>>;
+    // The caller must keep the same destination while a payload spans reads.
+    fn has_partial_payload(&self) -> bool {
+        false
+    }
     fn usage(&self) -> Option<BackendUsage> {
         None
     }

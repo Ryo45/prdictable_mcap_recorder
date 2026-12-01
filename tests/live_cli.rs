@@ -56,8 +56,15 @@ buffers=4
         "run.mcap",
         "--duration-sec",
         "2",
+        "--measure",
     ]);
     assert!(result.status.success(), "{result:?}");
+    let summary: serde_json::Value =
+        serde_json::from_slice(&fs::read(root.join("run-summary.json")).unwrap()).unwrap();
+    let metrics = &summary["sources"][0]["receive"]["metrics"];
+    assert_eq!(metrics["identity_copy_bytes"], 0);
+    assert_eq!(metrics["transform_output_bytes"], (4 << 20) + 11);
+    assert_eq!(summary["all_resources_returned"], true);
     let bytes = fs::read(root.join("run.mcap")).unwrap();
     let messages = mcap::MessageStream::new(&bytes)
         .unwrap()

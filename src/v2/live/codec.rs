@@ -1,6 +1,7 @@
 use super::transform::{self, Transform};
 use anyhow::{Result, ensure};
 
+#[derive(Clone, Copy)]
 pub enum Metadata {
     Udp {
         source: std::net::SocketAddr,
@@ -19,11 +20,6 @@ pub enum Metadata {
     Image {
         index: usize,
     },
-}
-
-pub struct Record<'a> {
-    pub metadata: Metadata,
-    pub payload: &'a [u8],
 }
 
 pub const HEADER: usize = 56;
@@ -66,17 +62,18 @@ fn address(out: &mut [u8], address: std::net::IpAddr) -> u8 {
 }
 
 /// Write the envelope and return the storage reserved for transformed bytes.
-pub fn write_envelope<'a>(
-    record: &Record<'_>,
+pub fn write_envelope(
+    metadata: Metadata,
+    payload_len: usize,
     transform: Transform,
-    out: &'a mut [u8],
-) -> Result<&'a mut [u8]> {
-    if matches!(record.metadata, Metadata::Ros) {
+    out: &mut [u8],
+) -> Result<&mut [u8]> {
+    if matches!(metadata, Metadata::Ros) {
         ensure!(
             transform == Transform::Identity,
             "ROS CDR requires identity"
         );
-        ensure!(record.payload.len() >= 4, "short ROS CDR");
+        ensure!(payload_len >= 4, "short ROS CDR");
         return Ok(out);
     }
     let (header, body) = out
@@ -85,8 +82,8 @@ pub fn write_envelope<'a>(
     header.fill(0);
     header[0] = 1;
     header[1] = u8::from(transform == Transform::Zstd);
-    header[4..8].copy_from_slice(&(record.payload.len() as u32).to_le_bytes());
-    match record.metadata {
+    header[4..8].copy_from_slice(&(payload_len as u32).to_le_bytes());
+    match metadata {
         Metadata::Udp {
             source,
             dest,
@@ -199,17 +196,14 @@ fn bounded_transform_roundtrips_zero_length_and_binary_datagrams() {
     for bytes in [&[][..], &[9, 0, 3, 0, 255][..]] {
         for mode in [Transform::Identity, Transform::Zstd] {
             let mut output = vec![0; capacity(bytes.len(), mode, false)];
-            let record = Record {
-                metadata: Metadata::Udp {
-                    source: "127.0.0.1:1234".parse().unwrap(),
-                    dest: Some("127.0.0.1".parse().unwrap()),
-                    interface: 1,
-                    port: 10000,
-                },
-                payload: bytes,
+            let metadata = Metadata::Udp {
+                source: "127.0.0.1:1234".parse().unwrap(),
+                dest: Some("127.0.0.1".parse().unwrap()),
+                interface: 1,
+                port: 10000,
             };
             let mut pipeline = transform::Pipeline::new(mode).unwrap();
-            let body = write_envelope(&record, mode, &mut output).unwrap();
+            let body = write_envelope(metadata, bytes.len(), mode, &mut output).unwrap();
             let size = HEADER + pipeline.apply(bytes, body).unwrap();
             assert_eq!(
                 decode(UDP_ENCODING, &output[..size], bytes.len()).unwrap(),

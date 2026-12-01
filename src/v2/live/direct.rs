@@ -50,6 +50,8 @@ pub(super) struct Config {
     pattern: Pattern,
     pub frames: usize,
     pub fps: u64,
+    /// Number of scheduled offers (including missed ticks), before the time cap.
+    pub offer_limit: Option<u64>,
     #[serde(default)]
     phase_us: u64,
     #[serde(default)]
@@ -62,6 +64,11 @@ impl Config {
         ensure!(
             (1..=64).contains(&self.frames) && self.fps <= 100_000 && self.phase_us <= 1_000_000,
             "invalid image dataset count, frame rate or phase"
+        );
+        ensure!(
+            self.offer_limit
+                .is_none_or(|n| (1..=u64::from(u32::MAX) + 1).contains(&n)),
+            "invalid image offer limit"
         );
         match self.format {
             Format::Bytes => {
@@ -193,7 +200,9 @@ impl Images {
         let mut delay = Histogram::default();
         let mut submit = Histogram::default();
         let cpu_start = cpu_ns(ClockId::ThreadCPUTime);
-        while capture.ingress.running() {
+        while capture.ingress.running()
+            && self.config.offer_limit.is_none_or(|limit| attempt < limit)
+        {
             let now = ns(capture.ingress.start.elapsed());
             let Some((due, skipped)) = next_offer(&self.config, begin, now, attempt) else {
                 break;
@@ -201,6 +210,12 @@ impl Images {
             if now < due {
                 std::thread::sleep(Duration::from_nanos((due - now).min(2_000 * US)));
                 continue;
+            }
+            if let Some(limit) = self.config.offer_limit
+                && skipped >= limit - attempt
+            {
+                missed += limit - attempt;
+                break;
             }
             let index = capture.sequence as usize % self.config.frames;
             let lease = capture.pool.acquire_slot(borrowed.then_some(index), now);

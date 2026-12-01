@@ -116,6 +116,10 @@ impl SourceBackend for Ros {
     fn descriptor(&self) -> i32 {
         self.pipe.as_raw_fd()
     }
+    fn has_partial_payload(&self) -> bool {
+        self.payload_read != 0
+    }
+
     fn receive(&mut self, bytes: &mut [u8]) -> Result<Option<Receipt>> {
         Ok(self
             .packet(bytes)?

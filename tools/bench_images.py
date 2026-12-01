@@ -223,11 +223,13 @@ def make_config(args, extras):
         value = f'[[sources]]\nid="camera_{i}"\nbuffers={args.buffers}\n'
         if args.layer == "direct":
             phase = i * 1_000_000 // (args.cameras * args.fps) if args.fps else 0
+            offer_limit = f", offer_limit={args.frames_per_source}" if args.frames_per_source else ""
             value += (f'kind="image"\ntransform="{args.transform}"\n'
                       f'image={{ width={args.width}, height={args.height}, format="{args.format}", '
                       f'{f"frame_bytes={args.payload}, " if args.format == "bytes" else ""}'
                       f'mode="{args.mode}", pattern="{args.pattern}", frames={args.images}, '
-                      f'fps={args.fps}, phase_us={phase}, catch_up={str(args.catch_up).lower()} }}\n')
+                      f'fps={args.fps}, phase_us={phase}, catch_up={str(args.catch_up).lower()}'
+                      f'{offer_limit} }}\n')
         else:
             value += (f'kind="ros2"\ntopic="{args.prefix}/camera_{i}/image_raw"\n'
                       f'message_type="sensor_msgs/msg/Image"\nqos="{args.qos}"\n'
@@ -238,8 +240,8 @@ def make_config(args, extras):
             f'in_flight={args.depth}\nmax_borrowed_in_flight={args.depth}\n'
             f'memory_budget_bytes={budget}\nmax_output_bytes={cap}\nseed={args.seed}\n'
             f'metrics_interval_ms={args.sample_ms or 50}\n'
-            'commit_bytes=67108864\ncommit_interval_ms=100\n'
-            f'[durability]\nmode="{args.durability}"\n'
+            f'commit_bytes={args.commit_mib * MIB}\ncommit_interval_ms={args.commit_ms}\n'
+            f'[durability]\nmode="{args.durability}"\nmax_pending_bytes={args.pending_mib * MIB}\n'
             + "\n".join(sources + extras))
 
 
@@ -433,7 +435,9 @@ def run(args, limits):
     verified = json.loads(subprocess.check_output(
         [args.recorder, "verify-live", "--input", output], text=True, timeout=180))
     report = json.loads((args.out / "run-summary.json").read_text())
-    if not (verified["ok"] and report["all_resources_returned"] and report["loss_log_synced"]):
+    if not (verified["ok"] and report["ok"] and report["all_resources_returned"]
+            and report["loss_log_synced"] and report["writer"]["final_sync"]
+            and report["durability"]["journal_synced"]):
         raise ValueError("verification or drain invariant failed")
     losses = {}
     with (args.out / "run-loss.jsonl").open() as stream:
@@ -522,6 +526,14 @@ def summarize(data, args):
         start, end = publisher["begin_ns"] - epoch, publisher["end_ns"] - epoch
     else:
         start, end = clock["input_start_ns"], clock["input_end_ns"]
+        if args.frames_per_source:
+            # Include the full planned interval even if the producer missed
+            # its final ticks, and extend it for a late final offer.
+            end = start + (args.frames_per_source * S + args.fps - 1) // args.fps
+            last = [source["receive"]["metrics"]["generator"]["last_offer_ns"]
+                    for source in report["sources"]]
+            if any(value is not None for value in last):
+                end = max(end, max(value for value in last if value is not None) + S // (args.fps * args.cameras))
     elapsed = end - start
     synced = clock["records_synced_at_ns"]
     source_rx = [source["receive"]["metrics"] for source in report["sources"]]
@@ -571,7 +583,7 @@ def summarize(data, args):
                          drain_ns=max(0, synced-end),
                          capture_post_input_ns=max(0, clock["input_end_ns"]-end),
                          recorder_drain_ns=max(0, synced-clock["input_end_ns"]),
-                         sent=sent, send_failed=failures,
+                         sent=sent, send_failed=failures, missed_schedule=gen["missed_schedule"] if gen else None,
                          received=count["generated"], accepted=count["accepted"],
                          committed=count["committed"], upstream_gap=upstream_gap,
                          internal_loss=count["before_accept_loss"] + count["after_accept_loss"],
@@ -604,6 +616,30 @@ def aggregated(rows, data):
     return aggregate
 
 
+def qualify_direct(args, rows, aggregate):
+    if not args.frames_per_source:
+        return None
+    planned = args.frames_per_source * args.cameras
+    offered = sum(row["sent"] for row in rows)
+    accepted = sum(row["accepted"] for row in rows)
+    committed = sum(row["committed"] for row in rows)
+    missed = sum(row["missed_schedule"] for row in rows)
+    loss = sum(row["internal_loss"] for row in rows)
+    unknown = sum(row["unknown"] for row in rows)
+    payload_durable = rate(committed * args.payload, aggregate["sync_ns"])
+    lossless = (len(rows) == args.cameras
+                and all(row["sent"] == row["accepted"] == row["committed"] == args.frames_per_source for row in rows)
+                and not (missed or loss or unknown or any(row["send_failed"] for row in rows)))
+    offered_target = args.min_offered_bps
+    durable_target = args.min_durable_bps
+    return dict(passed=lossless and (aggregate["offered_Bps"] or 0) >= offered_target
+                and (payload_durable or 0) >= durable_target,
+                planned=planned, offered=offered, accepted=accepted, committed=committed,
+                missed_schedule=missed, internal_loss=loss, unknown=unknown, lossless=lossless,
+                min_offered_Bps=offered_target, min_durable_payload_Bps=durable_target,
+                durable_payload_Bps=payload_durable)
+
+
 def arguments():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--layer", choices=("direct", "publisher", "dds", "bridge", "ros", "udp", "mixed"), default="direct")
@@ -622,9 +658,13 @@ def arguments():
     p.add_argument("--out", type=Path)
     p.add_argument("--large", action="store_true", help="opt in above 256 MiB or two seconds, requires NVMe telemetry")
     p.add_argument("--catch-up", action="store_true")
+    p.add_argument("--frames-per-source", type=int, help="qualify a fixed number of paced Direct offers per source")
+    p.add_argument("--min-offered-bps", type=int, default=0)
+    p.add_argument("--min-durable-bps", type=int, default=0, help="minimum committed original payload bytes/sec")
     for name, value in (("width", 640), ("height", 480), ("frame-bytes", 0), ("cameras", 2),
                         ("images", 16), ("buffers", 8), ("fps", 30), ("seconds", 1), ("seed", 42),
-                        ("output-mib", 256), ("memory-mib", 256), ("queue", 64), ("cpus", 8), ("depth", 4)):
+                        ("output-mib", 256), ("memory-mib", 256), ("queue", 64), ("cpus", 8), ("depth", 4),
+                        ("commit-mib", 64), ("commit-ms", 100), ("pending-mib", 128)):
         p.add_argument("--" + name, type=int, default=value)
     args = p.parse_args()
     if args.format == "bytes":
@@ -642,6 +682,19 @@ def arguments():
         p.error("workload exceeds the supported image, CPU, buffer, duration or byte bounds")
     if (args.seconds > 2 or args.output_mib > 256) and not args.large:
         p.error("explicit --large required above 256 MiB or two seconds")
+    if not (1 <= args.commit_mib <= args.pending_mib <= 2048 and 1 <= args.commit_ms <= 30000):
+        p.error("invalid commit limits")
+    if args.frames_per_source is not None:
+        if (args.layer != "direct" or not args.fps or args.catch_up or args.transform != "identity"
+                or not 1 <= args.frames_per_source <= args.fps * args.seconds):
+            p.error("fixed offers require paced Direct identity without catch-up and spare room in the duration")
+        wire_bound = args.frames_per_source * args.cameras * (args.payload + 87) + MIB
+        if wire_bound > args.output_mib * MIB:
+            p.error("the full workload must fit below the MCAP output cap")
+    elif args.min_offered_bps or args.min_durable_bps:
+        p.error("bandwidth qualification requires --frames-per-source")
+    if min(args.min_offered_bps, args.min_durable_bps) < 0:
+        p.error("bandwidth thresholds must be nonnegative")
     if not args.interface.startswith("vcan") or not args.interface.isalnum():
         p.error("CAN load requires a dedicated vcan interface")
     if args.sample_ms != 0 and not 10 <= args.sample_ms <= 250:
@@ -712,14 +765,16 @@ def main():
         data = run(args, limits)
         rows = summarize(data, args)
         aggregate = aggregated(rows, data)
-        dump(args.out / "results.json", dict(status="PASS", manifest=manifest, sources=rows,
-                                            aggregate=aggregate, **data))
+        qualification = qualify_direct(args, rows, aggregate)
+        status = "FAIL" if qualification and not qualification["passed"] else "PASS"
+        dump(args.out / "results.json", dict(status=status, manifest=manifest, sources=rows,
+                                            aggregate=aggregate, qualification=qualification, **data))
         with (args.out / "sources.csv").open("x", newline="") as file:
             writer = csv.DictWriter(file, fieldnames=list(rows[0]))
             writer.writeheader()
             writer.writerows(rows)
-        print(json.dumps(dict(status="PASS", output=str(args.out), **aggregate)))
-        return 0
+        print(json.dumps(dict(status=status, output=str(args.out), qualification=qualification, **aggregate)))
+        return int(status == "FAIL")
     except Unavailable as error:
         return skip(args.out, str(error))
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
