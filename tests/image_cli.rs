@@ -57,6 +57,20 @@ image = {width=64, height=32, format="mono8", mode="borrow", pattern="random", f
     assert_eq!(summary["loss_log_synced"], true);
     assert_eq!(summary["writer"]["final_sync"], true);
     assert_eq!(summary["durability"]["journal_synced"], true);
+    let intervals = summary["durability"]["sync_intervals"].as_array().unwrap();
+    assert_eq!(
+        intervals.len() as u64,
+        summary["writer"]["groups"].as_u64().unwrap()
+    );
+    for interval in intervals {
+        assert!(interval["sealed_ns"].as_u64().unwrap() <= interval["start_ns"].as_u64().unwrap());
+        assert!(interval["start_ns"].as_u64().unwrap() <= interval["end_ns"].as_u64().unwrap());
+        assert!(
+            interval["end_ns"].as_u64().unwrap()
+                <= interval["journal_returned_ns"].as_u64().unwrap()
+        );
+        assert_eq!(interval["journal_synced"], true);
+    }
     let copy = &summary["sources"][0]["receive"]["metrics"];
     assert!(copy["transform_input_bytes"].as_u64().unwrap() > 0);
     assert!(copy["transform_output_bytes"].as_u64() < copy["transform_input_bytes"].as_u64());

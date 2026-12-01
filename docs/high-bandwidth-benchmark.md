@@ -96,3 +96,5 @@ ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST ROS_DOMAIN_ID=59 \
 Rust Formatter、Clippy、Rust 71件が合格。Direct Copy/ZstdとBorrowの統合テスト、通常のUDP・SocketCAN・ROS 2単独と混在E2E、Jazzy実SDKでのC++ビルド、高容量記録のストリーミングCRC・Journal・Loss Ledger検証も通過した。性能試行のPASSは測定と保存内容の照合の合格を意味する。欠損件数はゼロ判定と別に読む。
 
 [試行とSource別のJSON](high-bandwidth-results.json) · [Source別のCSV](high-bandwidth-results.csv) · [Generatorの実装と設定](high-bandwidth-generator.md)
+
+[同期待ちの時系列とC++購読での追試](high-bandwidth-followup.md)

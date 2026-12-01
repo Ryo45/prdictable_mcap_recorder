@@ -17,6 +17,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
 import zlib
@@ -122,6 +123,56 @@ class Limits:
                     device_written_bytes=after["nvme"]["disk_written_bytes"] - disk["disk_written_bytes"] if disk else None)
 
 
+class HostTimeline:
+    fields = ("monotonic_ns", "dirty_bytes", "writeback_bytes", "dirtied_pages", "written_pages",
+              "block_in_flight", "block_write_bytes", "block_write_ms", "block_active_ms", "block_weighted_ms",
+              "block_flushes", "block_flush_ms")
+    capacity = 8192
+
+    def __init__(self, output, disk, interval_ms):
+        self.output = output
+        self.disk = disk
+        self.interval = interval_ms / 1000
+        self.rows = []
+        self.error = None
+        self.stop = threading.Event()
+        self.worker = threading.Thread(target=self.sample, name="host-timeline")
+
+    def sample(self):
+        try:
+            while not self.stop.is_set() and len(self.rows) < self.capacity:
+                now = time.monotonic_ns()
+                memory = host_memory()
+                vm = {key: int(value) for key, value in
+                      (line.split() for line in Path("/proc/vmstat").read_text().splitlines())
+                      if key in ("nr_dirtied", "nr_written")}
+                block = list(map(int, (self.disk / "stat").read_text().split())) if self.disk else None
+                counters = ((block[8], block[6] * 512, block[7], block[9], block[10],
+                             block[15] if len(block) > 16 else None, block[16] if len(block) > 16 else None)
+                            if block is not None else (None,) * 7)
+                self.rows.append((now, memory.get("Dirty"), memory.get("Writeback"), vm.get("nr_dirtied"),
+                                  vm.get("nr_written"), *counters))
+                self.stop.wait(max(0, self.interval - (time.monotonic_ns() - now) / S))
+        except (OSError, ValueError) as error:
+            self.error = str(error)
+
+    def __enter__(self):
+        self.worker.start()
+        return self
+
+    def __exit__(self, *_):
+        self.stop.set()
+        self.worker.join()
+        with self.output.open("x", newline="") as file:
+            writer = csv.writer(file)
+            writer.writerow(self.fields)
+            writer.writerows(self.rows)
+
+    def report(self):
+        return dict(csv=self.output.name, samples=len(self.rows), interval_ms=self.interval * 1000,
+                    capped=len(self.rows) == self.capacity, error=self.error)
+
+
 def wait_until(predicate, seconds, limits):
     end = time.monotonic() + seconds
     while not predicate():
@@ -131,10 +182,10 @@ def wait_until(predicate, seconds, limits):
         time.sleep(.01)
 
 
-def child(stack, args, log, stdout=None):
+def child(stack, args, log, stdout=None, env=None):
     out = stack.enter_context(log.open("xb"))
     proc = subprocess.Popen([str(x) for x in args], stdout=out if stdout is None else stdout,
-                            stderr=out, cwd=ROOT, start_new_session=True)
+                            stderr=out, cwd=ROOT, start_new_session=True, env=env)
     stack.callback(stop, proc)
     return proc
 
@@ -159,6 +210,11 @@ def success(proc, seconds, limits):
         raise RuntimeError(f"command failed ({proc.returncode}): {proc.args}")
 
 
+def bridge_script(args):
+    return ROOT / "tools" / ("ros_image_bench/native_bridge.py" if args.receiver == "native"
+                              else "ros2_raw_bridge.py")
+
+
 def make_config(args, extras):
     cap = args.output_mib * MIB
     budget = args.memory_mib * MIB // (1 if args.layer == "direct" else 2)
@@ -176,11 +232,12 @@ def make_config(args, extras):
             value += (f'kind="ros2"\ntopic="{args.prefix}/camera_{i}/image_raw"\n'
                       f'message_type="sensor_msgs/msg/Image"\nqos="{args.qos}"\n'
                       f'max_payload_bytes={args.payload + 256}\n'
-                      f'bridge={json.dumps(str(ROOT / "tools/ros2_raw_bridge.py"))}\n')
+                      f'bridge={json.dumps(str(bridge_script(args)))}\n')
         sources.append(value)
     return (f'[record]\nwriter="{args.writer}"\nqueue_capacity={args.queue}\n'
             f'in_flight={args.depth}\nmax_borrowed_in_flight={args.depth}\n'
             f'memory_budget_bytes={budget}\nmax_output_bytes={cap}\nseed={args.seed}\n'
+            f'metrics_interval_ms={args.sample_ms or 50}\n'
             'commit_bytes=67108864\ncommit_interval_ms=100\n'
             f'[durability]\nmode="{args.durability}"\n'
             + "\n".join(sources + extras))
@@ -281,7 +338,15 @@ def run(args, limits):
     pub = args.out / "publisher.json"
     aux = producer = receiver = bridge_report = None
     extras = []
+    timeline = None
+    bridge_env = None
+    if args.receiver == "native":
+        bridge_env = os.environ | {"RECORDER_NATIVE_IMAGE_BRIDGE": str(args.publisher.with_name("image_bridge"))}
     with ExitStack() as stack:
+        if args.sample_ms:
+            timeline = stack.enter_context(HostTimeline(args.out / "host-timeline.csv",
+                                                        limits.device[0] if limits.device else None,
+                                                        args.sample_ms))
         if args.layer in ("udp", "mixed"):
             try:
                 sender, port = open_udp()
@@ -310,7 +375,7 @@ def run(args, limits):
                        args.seconds if args.layer == "direct" else args.seconds + 30]
             if args.large:
                 command.append("--allow-large-output")
-            record = child(stack, command, args.out / "record.log")
+            record = child(stack, command, args.out / "record.log", env=bridge_env)
         if args.layer == "direct":
             success(record, args.seconds + 60, limits)
         else:
@@ -324,9 +389,9 @@ def run(args, limits):
                 bridges = []
                 for n in range(args.cameras):
                     topic = f"{args.prefix}/camera_{n}/image_raw"
-                    bridge = child(stack, [sys.executable, ROOT / "tools/ros2_raw_bridge.py", topic,
+                    bridge = child(stack, [sys.executable, bridge_script(args), topic,
                                            "sensor_msgs/msg/Image", args.qos, args.payload + 256],
-                                   args.out / f"bridge-{n}.log", stdout=subprocess.PIPE)
+                                   args.out / f"bridge-{n}.log", stdout=subprocess.PIPE, env=bridge_env)
                     bridges.append((topic, bridge, executor.submit(bridge_sink, bridge, args.payload + 256)))
             start_file = args.out / "publisher-start.txt"
             producer = child(stack, command + ["--report", pub, "--start-file", start_file]
@@ -360,6 +425,8 @@ def run(args, limits):
             if recording and stop(record):
                 raise RuntimeError("recorder failed; inspect record.log")
     telemetry = limits.report()
+    if timeline:
+        telemetry["timeline"] = timeline.report()
     publisher = json.loads(pub.read_text()) if pub.exists() else None
     if not recording:
         return dict(publisher=publisher, receiver=receiver, bridge=bridge_report, telemetry=telemetry)
@@ -547,6 +614,8 @@ def arguments():
     p.add_argument("--format", choices=("rgb8", "mono8", "bytes"), default="rgb8")
     p.add_argument("--pattern", choices=("random", "constant"), default="random")
     p.add_argument("--qos", choices=("reliable", "sensor-data"), default="reliable")
+    p.add_argument("--receiver", choices=("python", "native"), default="python")
+    p.add_argument("--sample-ms", type=int, default=0, help="sample Linux VM and block statistics every 10–250 ms")
     p.add_argument("--interface", default="vcan0")
     p.add_argument("--publisher", type=Path)
     p.add_argument("--recorder", type=Path, default=ROOT / "target/release/recorder")
@@ -575,6 +644,10 @@ def arguments():
         p.error("explicit --large required above 256 MiB or two seconds")
     if not args.interface.startswith("vcan") or not args.interface.isalnum():
         p.error("CAN load requires a dedicated vcan interface")
+    if args.sample_ms != 0 and not 10 <= args.sample_ms <= 250:
+        p.error("--sample-ms needs a value between 10 and 250, or zero to disable")
+    if args.receiver == "native" and args.layer not in ("bridge", "ros", "udp", "mixed"):
+        p.error("--receiver native requires a bridge or ROS recording layer")
     if args.layer != "direct" and (args.transform != "identity" or args.mode != "copy"):
         p.error("ROS trials require identity; use --mode borrow only for direct")
     if args.mode == "borrow":
@@ -591,6 +664,8 @@ def arguments():
             subprocess.run(["cmake", "--build", build, "-j2"], check=True)
             args.publisher = build / "image_bench"
         args.publisher = args.publisher.resolve(strict=True)
+        if args.receiver == "native" and not os.access(args.publisher.with_name("image_bridge"), os.X_OK):
+            p.error("build the image_bridge executable beside image_bench")
     args.recorder = args.recorder.resolve()
     if args.out is None:
         (ROOT / "target").mkdir(exist_ok=True)
@@ -626,6 +701,8 @@ def main():
         manifest["worktree_dirty"] = bool(state.stdout) if not state.returncode else None
     manifest["recorder_sha256"] = sha256(args.recorder) if args.recorder.is_file() else None
     manifest["publisher_sha256"] = sha256(args.publisher) if args.publisher else None
+    if args.receiver == "native":
+        manifest["receiver_sha256"] = sha256(args.publisher.with_name("image_bridge"))
     dump(args.out / "manifest.json", manifest)
     if args.writer == "io-uring" and args.layer in ("direct", "ros", "udp", "mixed"):
         probe = subprocess.run([sys.executable, ROOT / "tools/probe_io_uring.py"], capture_output=True, text=True)

@@ -20,6 +20,8 @@ use super::metrics::{Progress, SourceProgress, Warning};
 use super::storage::Backend;
 use crate::metrics::ns;
 
+const SYNC_INTERVAL_LIMIT: usize = 256;
+
 #[derive(Clone, Copy)]
 pub(super) struct CommitBoundary {
     pub end_offset: u64,
@@ -30,6 +32,7 @@ pub(super) struct CommitBoundary {
 pub(super) struct RecordingBounds {
     pub first_message_offset: u64,
     pub max_wire_frame: u64,
+    pub measure: bool,
 }
 
 enum CommitExecution {
@@ -67,6 +70,27 @@ pub struct DurabilityReport {
     pub journal_wait_ns: u64,
     pub final_drain_ns: u64,
     pub group_confirmation: Option<crate::metrics::Latency>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sync_intervals: Vec<SyncInterval>,
+    #[serde(skip_serializing_if = "is_zero")]
+    pub sync_intervals_omitted: u64,
+}
+
+fn is_zero(count: &u64) -> bool {
+    *count == 0
+}
+
+#[derive(Serialize)]
+pub struct SyncInterval {
+    group: u64,
+    sealed_ns: u64,
+    start_ns: u64,
+    end_ns: u64,
+    journal_returned_ns: Option<u64>,
+    message_wire_bytes: u64,
+    end_offset: u64,
+    data_synced: bool,
+    journal_synced: bool,
 }
 
 pub struct Coordinator<'a> {
@@ -83,6 +107,7 @@ pub struct Coordinator<'a> {
     confirmed_groups: u64,
     confirmation: crate::metrics::Histogram,
     report: DurabilityReport,
+    measure: bool,
 }
 
 impl<'a> Coordinator<'a> {
@@ -105,7 +130,16 @@ impl<'a> Coordinator<'a> {
                 settings.faults.clone(),
                 limit,
                 start,
+                bounds.measure,
             )?),
+        };
+        let report = DurabilityReport {
+            sync_intervals: Vec::with_capacity(if bounds.measure {
+                SYNC_INTERVAL_LIMIT
+            } else {
+                0
+            }),
+            ..Default::default()
         };
         Ok(Self {
             start,
@@ -120,7 +154,8 @@ impl<'a> Coordinator<'a> {
             spares: Vec::with_capacity(limit),
             confirmed_groups: 0,
             confirmation: crate::metrics::Histogram::default(),
-            report: DurabilityReport::default(),
+            report,
+            measure: bounds.measure,
         })
     }
     pub fn submitted(&mut self, event: Submitted) -> Result<()> {
@@ -189,9 +224,11 @@ impl<'a> Coordinator<'a> {
 
     fn sync_barrier_group(&mut self, backend: &Backend, boundary: CommitBoundary) -> Result<()> {
         let timer = Instant::now();
+        let sealed_ns = self.measure.then(|| ns(self.start.elapsed()));
         if let Some(delay) = self.settings.faults.durability_sync_delay_ms {
             std::thread::sleep(std::time::Duration::from_millis(delay));
         }
+        let sync_start = self.measure.then(|| ns(self.start.elapsed()));
         let result = backend.sync(self.group.id());
         let latency = ns(timer.elapsed());
         let data_synced_at = ns(self.start.elapsed());
@@ -207,6 +244,19 @@ impl<'a> Coordinator<'a> {
         }
         if result.is_err() {
             self.report.sync_failures += 1;
+            if let Some((sealed_ns, start_ns)) = sealed_ns.zip(sync_start) {
+                self.record_interval(SyncInterval {
+                    group: self.group.id(),
+                    sealed_ns,
+                    start_ns,
+                    end_ns: data_synced_at,
+                    journal_returned_ns: None,
+                    message_wire_bytes: self.group.wire_bytes(),
+                    end_offset: boundary.end_offset,
+                    data_synced: false,
+                    journal_synced: false,
+                });
+            }
         }
         result.with_context(|| format!("sync group {}", self.group.id()))?;
         self.report.data_syncs += 1;
@@ -223,6 +273,19 @@ impl<'a> Coordinator<'a> {
         );
         self.report.journal_wait_ns += ns(journal_start.elapsed());
         self.report.journal_groups_written += u64::from(commit.written);
+        if let Some((sealed_ns, start_ns)) = sealed_ns.zip(sync_start) {
+            self.record_interval(SyncInterval {
+                group: self.group.id(),
+                sealed_ns,
+                start_ns,
+                end_ns: data_synced_at,
+                journal_returned_ns: Some(ns(self.start.elapsed())),
+                message_wire_bytes: self.group.wire_bytes(),
+                end_offset: boundary.end_offset,
+                data_synced: true,
+                journal_synced: commit.result.is_ok(),
+            });
+        }
         if commit.result.is_err() {
             self.progress.journal_failures.fetch_add(1, Relaxed);
         }
@@ -271,6 +334,14 @@ impl<'a> Coordinator<'a> {
 
     pub fn waiting(&mut self, elapsed: u64) {
         self.report.backpressure_ns += elapsed;
+    }
+
+    fn record_interval(&mut self, interval: SyncInterval) {
+        if self.report.sync_intervals.len() < SYNC_INTERVAL_LIMIT {
+            self.report.sync_intervals.push(interval);
+        } else {
+            self.report.sync_intervals_omitted += 1;
+        }
     }
 
     fn enqueue_sealed_group(&mut self, boundary: CommitBoundary) -> Result<()> {
@@ -356,6 +427,19 @@ impl<'a> Coordinator<'a> {
             group.unknown(ledger, result.confirmed_at, Reason::SyncFailure);
             self.report.worker_failures += 1;
             bail!("durability worker reported unexpected group");
+        }
+        if let Some((start_ns, end_ns)) = result.sync_window {
+            self.record_interval(SyncInterval {
+                group: result.id,
+                sealed_ns: result.sealed_at,
+                start_ns,
+                end_ns,
+                journal_returned_ns: result.data_synced_at.map(|_| result.confirmed_at),
+                message_wire_bytes: group.wire_bytes(),
+                end_offset: result.boundary.end_offset,
+                data_synced: result.data_synced_at.is_some(),
+                journal_synced: result.error.is_none(),
+            });
         }
         if let Some(latency) = result.sync_elapsed {
             self.progress.sync_time.lock().unwrap().record(latency);

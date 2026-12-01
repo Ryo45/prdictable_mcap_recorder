@@ -83,6 +83,7 @@ impl Writer<'_> {
             self.sources,
             commits,
             RecordingBounds {
+                measure: self.measure,
                 first_message_offset: layout.offset,
                 max_wire_frame: self.max_wire_frame,
             },
