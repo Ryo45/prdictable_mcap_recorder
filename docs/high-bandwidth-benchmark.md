@@ -98,3 +98,5 @@ Rust Formatter、Clippy、Rust 71件が合格。Direct Copy/ZstdとBorrowの統�
 [試行とSource別のJSON](high-bandwidth-results.json) · [Source別のCSV](high-bandwidth-results.csv) · [Generatorの実装と設定](high-bandwidth-generator.md)
 
 [同期待ちの時系列とC++購読での追試](high-bandwidth-followup.md)
+
+[3.94 GB/s入力の受理試験と実入力のコピー削減](receiver-capacity.md)
