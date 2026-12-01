@@ -178,7 +178,18 @@ impl Layout {
         };
         header[23..31].copy_from_slice(&publish_time.to_le_bytes());
         self.data_crc.update(&header);
-        self.data_crc.update(frame.bytes());
+        if let Some(crc) = frame
+            .borrowed()
+            .and_then(|lease| lease.initialized_crc32(frame.size))
+        {
+            // CRC(header + payload) is determined by the stored payload CRC
+            // and its byte length. This keeps the prefix and DataEnd evidence
+            // identical while avoiding a second read of an initialized slot.
+            self.data_crc
+                .combine(&Hasher::new_with_initial_len(crc, frame.size as u64));
+        } else {
+            self.data_crc.update(frame.bytes());
+        }
         let offset = self.offset;
         self.offset += header.len() as u64 + frame.size as u64;
         Request {

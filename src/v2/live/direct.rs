@@ -151,7 +151,7 @@ impl Images {
         };
         let mut raws = Vec::new();
         if config.borrowed() {
-            pool.initialize(|index, bytes| {
+            pool.initialize_with_crc32(|index, bytes| {
                 let (header, body) = bytes.split_at_mut(codec::HEADER);
                 fill(index, body);
                 codec::image_header(header, size, index, Transform::Identity);

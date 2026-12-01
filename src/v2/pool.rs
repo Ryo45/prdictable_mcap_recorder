@@ -19,6 +19,7 @@ pub struct BufferId {
 struct Slot {
     id: usize,
     bytes: Box<[u8]>,
+    initialized_crc32: Option<u32>,
 }
 
 #[derive(Clone, Copy)]
@@ -146,6 +147,7 @@ impl Pool {
             let slot = Slot {
                 id,
                 bytes: bytes.into_boxed_slice(),
+                initialized_crc32: None,
             };
             let phase = if id < base {
                 available.push(slot);
@@ -194,11 +196,12 @@ impl Pool {
         self.acquire_slot(None, now)
     }
 
-    pub(super) fn initialize(&self, mut fill: impl FnMut(usize, &mut [u8])) {
+    pub(super) fn initialize_with_crc32(&self, mut fill: impl FnMut(usize, &mut [u8])) {
         let mut state = self.0.state.lock().unwrap();
         assert!(state.marks.iter().all(|mark| mark.generation == 0));
         for slot in &mut state.available {
             fill(slot.id, &mut slot.bytes);
+            slot.initialized_crc32 = Some(crc32fast::hash(&slot.bytes));
         }
     }
 
@@ -376,7 +379,14 @@ impl Lease {
         &self.slot.as_ref().unwrap().bytes
     }
     pub fn bytes_mut(&mut self) -> &mut [u8] {
-        &mut self.slot.as_mut().unwrap().bytes
+        let slot = self.slot.as_mut().unwrap();
+        slot.initialized_crc32 = None;
+        &mut slot.bytes
+    }
+
+    pub(super) fn initialized_crc32(&self, len: usize) -> Option<u32> {
+        let slot = self.slot.as_ref().unwrap();
+        slot.initialized_crc32.filter(|_| slot.bytes.len() == len)
     }
 
     pub fn release(mut self, now: u64) {
@@ -419,6 +429,24 @@ impl Drop for Lease {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn initialized_checksum_follows_the_slot_and_is_invalidated_on_mutable_access() {
+        let pool = Pool::new(0, 1, 0, 16, Instant::now(), ReturnPolicy::default()).unwrap();
+        pool.initialize_with_crc32(|_, bytes| bytes.fill(42));
+        let (first, _) = pool.acquire(0).unwrap();
+        let expected = crc32fast::hash(&[42; 16]);
+        assert_eq!(first.initialized_crc32(16), Some(expected));
+        assert_eq!(first.initialized_crc32(15), None);
+        first.release(1);
+
+        let (mut reused, _) = pool.acquire(1).unwrap();
+        assert_eq!(reused.initialized_crc32(16), Some(expected));
+        reused.bytes_mut()[0] = 0;
+        assert_eq!(reused.initialized_crc32(16), None);
+        reused.release(2);
+        assert_eq!(pool.acquire(2).unwrap().0.initialized_crc32(16), None);
+    }
 
     #[test]
     fn postponed_returns_and_generation_are_distinct_from_replacement() {
