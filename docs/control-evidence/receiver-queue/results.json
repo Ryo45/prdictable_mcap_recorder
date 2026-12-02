@@ -1,0 +1,526 @@
+{
+  "basis": "234dd3a910cb0188a7fb3eba16b1a5effda3778d",
+  "date": "2026-12-02",
+  "filesystem": "ext4",
+  "device": "nvme1n1",
+  "model": "KIOXIA EXCERIA PLUS G3",
+  "endpoint": "0000:83:00.0",
+  "upstream_port": "0000:80:1d.0",
+  "link_GT_per_s": 16,
+  "current_lanes": 2,
+  "endpoint_max_lanes": 4,
+  "upstream_max_lanes": 2,
+  "filesystem_usage_percent": 98,
+  "free_GiB_approx": 19,
+  "direct_write_bytes": 1048576,
+  "depth_sweep": [
+    {
+      "trial": 0,
+      "depth": 32,
+      "sync_mib": 256,
+      "mode": "new",
+      "verified": true,
+      "before": {
+        "time_ns": 8111983015004091,
+        "temperature_c": 25.85,
+        "disk_written_bytes": 2495326868480,
+        "disk_io_busy_ms": 44722056
+      },
+      "after": {
+        "time_ns": 8111984140566143,
+        "temperature_c": 26.85,
+        "disk_written_bytes": 2495595541504,
+        "disk_io_busy_ms": 44723085
+      },
+      "max_block_inflight": 0,
+      "bytes": 268435456,
+      "io_ns": 913105259,
+      "sync_ns": 8909555,
+      "elapsed_ns": 922014909,
+      "peak_submitted": 32,
+      "final_GBps": 0.2911400383873836
+    },
+    {
+      "trial": 1,
+      "depth": 1,
+      "sync_mib": 256,
+      "mode": "overwrite",
+      "verified": true,
+      "before": {
+        "time_ns": 8111984143449203,
+        "temperature_c": 26.85,
+        "disk_written_bytes": 2495595541504,
+        "disk_io_busy_ms": 44723085
+      },
+      "after": {
+        "time_ns": 8111986103336830,
+        "temperature_c": 27.85,
+        "disk_written_bytes": 2495863976960,
+        "disk_io_busy_ms": 44724965
+      },
+      "max_block_inflight": 0,
+      "bytes": 268435456,
+      "io_ns": 1790798503,
+      "sync_ns": 2847031,
+      "elapsed_ns": 1793645739,
+      "peak_submitted": 1,
+      "final_GBps": 0.14965912730886263
+    },
+    {
+      "trial": 2,
+      "depth": 8,
+      "sync_mib": 256,
+      "mode": "overwrite",
+      "verified": true,
+      "before": {
+        "time_ns": 8111986106111648,
+        "temperature_c": 27.85,
+        "disk_written_bytes": 2495863976960,
+        "disk_io_busy_ms": 44724965
+      },
+      "after": {
+        "time_ns": 8111986786220783,
+        "temperature_c": 27.85,
+        "disk_written_bytes": 2496132555776,
+        "disk_io_busy_ms": 44725547
+      },
+      "max_block_inflight": 0,
+      "bytes": 268435456,
+      "io_ns": 513317037,
+      "sync_ns": 2638831,
+      "elapsed_ns": 515955991,
+      "peak_submitted": 8,
+      "final_GBps": 0.5202681249610687
+    },
+    {
+      "trial": 3,
+      "depth": 32,
+      "sync_mib": 256,
+      "mode": "overwrite",
+      "verified": true,
+      "before": {
+        "time_ns": 8111986788908195,
+        "temperature_c": 27.85,
+        "disk_written_bytes": 2496132555776,
+        "disk_io_busy_ms": 44725547
+      },
+      "after": {
+        "time_ns": 8111987343246257,
+        "temperature_c": 27.85,
+        "disk_written_bytes": 2496400991232,
+        "disk_io_busy_ms": 44726032
+      },
+      "max_block_inflight": 0,
+      "bytes": 268435456,
+      "io_ns": 399603082,
+      "sync_ns": 6979023,
+      "elapsed_ns": 406582310,
+      "peak_submitted": 32,
+      "final_GBps": 0.6602241401009306
+    },
+    {
+      "trial": 4,
+      "depth": 32,
+      "sync_mib": 256,
+      "mode": "overwrite",
+      "verified": true,
+      "before": {
+        "time_ns": 8111987345923347,
+        "temperature_c": 27.85,
+        "disk_written_bytes": 2496400991232,
+        "disk_io_busy_ms": 44726032
+      },
+      "after": {
+        "time_ns": 8111989048582058,
+        "temperature_c": 27.85,
+        "disk_written_bytes": 2496669426688,
+        "disk_io_busy_ms": 44727648
+      },
+      "max_block_inflight": 0,
+      "bytes": 268435456,
+      "io_ns": 1506024148,
+      "sync_ns": 4909279,
+      "elapsed_ns": 1510933613,
+      "peak_submitted": 32,
+      "final_GBps": 0.17766197911701367
+    },
+    {
+      "trial": 5,
+      "depth": 8,
+      "sync_mib": 256,
+      "mode": "overwrite",
+      "verified": true,
+      "before": {
+        "time_ns": 8111989051370022,
+        "temperature_c": 27.85,
+        "disk_written_bytes": 2496669426688,
+        "disk_io_busy_ms": 44727648
+      },
+      "after": {
+        "time_ns": 8111991210616793,
+        "temperature_c": 28.85,
+        "disk_written_bytes": 2496938013696,
+        "disk_io_busy_ms": 44729649
+      },
+      "max_block_inflight": 0,
+      "bytes": 268435456,
+      "io_ns": 1575779264,
+      "sync_ns": 6236702,
+      "elapsed_ns": 1582016150,
+      "peak_submitted": 8,
+      "final_GBps": 0.1696793398727314
+    },
+    {
+      "trial": 6,
+      "depth": 1,
+      "sync_mib": 256,
+      "mode": "overwrite",
+      "verified": true,
+      "before": {
+        "time_ns": 8111991215557087,
+        "temperature_c": 28.85,
+        "disk_written_bytes": 2496938013696,
+        "disk_io_busy_ms": 44729649
+      },
+      "after": {
+        "time_ns": 8111992562480195,
+        "temperature_c": 28.85,
+        "disk_written_bytes": 2497206453248,
+        "disk_io_busy_ms": 44730889
+      },
+      "max_block_inflight": 0,
+      "bytes": 268435456,
+      "io_ns": 787214304,
+      "sync_ns": 4677411,
+      "elapsed_ns": 791891787,
+      "peak_submitted": 1,
+      "final_GBps": 0.3389799722723984
+    },
+    {
+      "trial": 7,
+      "depth": 8,
+      "sync_mib": 256,
+      "mode": "overwrite",
+      "verified": true,
+      "before": {
+        "time_ns": 8111992567601031,
+        "temperature_c": 28.85,
+        "disk_written_bytes": 2497206453248,
+        "disk_io_busy_ms": 44730889
+      },
+      "after": {
+        "time_ns": 8111993462768409,
+        "temperature_c": 28.85,
+        "disk_written_bytes": 2497474888704,
+        "disk_io_busy_ms": 44731702
+      },
+      "max_block_inflight": 0,
+      "bytes": 268435456,
+      "io_ns": 688900290,
+      "sync_ns": 4659874,
+      "elapsed_ns": 693560287,
+      "peak_submitted": 8,
+      "final_GBps": 0.3870398306124468
+    },
+    {
+      "trial": 8,
+      "depth": 1,
+      "sync_mib": 256,
+      "mode": "overwrite",
+      "verified": true,
+      "before": {
+        "time_ns": 8111993465693492,
+        "temperature_c": 28.85,
+        "disk_written_bytes": 2497474888704,
+        "disk_io_busy_ms": 44731702
+      },
+      "after": {
+        "time_ns": 8111993701252632,
+        "temperature_c": 28.85,
+        "disk_written_bytes": 2497743324160,
+        "disk_io_busy_ms": 44731876
+      },
+      "max_block_inflight": 0,
+      "bytes": 268435456,
+      "io_ns": 89530588,
+      "sync_ns": 651547,
+      "elapsed_ns": 90182234,
+      "peak_submitted": 1,
+      "final_GBps": 2.9765891139933394
+    },
+    {
+      "trial": 9,
+      "depth": 32,
+      "sync_mib": 256,
+      "mode": "overwrite",
+      "verified": true,
+      "before": {
+        "time_ns": 8111993704140216,
+        "temperature_c": 28.85,
+        "disk_written_bytes": 2497743324160,
+        "disk_io_busy_ms": 44731876
+      },
+      "after": {
+        "time_ns": 8111993935154907,
+        "temperature_c": 28.85,
+        "disk_written_bytes": 2498011759616,
+        "disk_io_busy_ms": 44732042
+      },
+      "max_block_inflight": 0,
+      "bytes": 268435456,
+      "io_ns": 82927233,
+      "sync_ns": 631531,
+      "elapsed_ns": 83558847,
+      "peak_submitted": 32,
+      "final_GBps": 3.21253183400197
+    },
+    {
+      "trial": 10,
+      "depth": 32,
+      "sync_mib": 64,
+      "mode": "overwrite",
+      "verified": true,
+      "before": {
+        "time_ns": 8111993937813746,
+        "temperature_c": 28.85,
+        "disk_written_bytes": 2498011759616,
+        "disk_io_busy_ms": 44732042
+      },
+      "after": {
+        "time_ns": 8111994642986187,
+        "temperature_c": 28.85,
+        "disk_written_bytes": 2498280195072,
+        "disk_io_busy_ms": 44732678
+      },
+      "max_block_inflight": 0,
+      "bytes": 268435456,
+      "io_ns": 510499085,
+      "sync_ns": 13087398,
+      "elapsed_ns": 523586860,
+      "peak_submitted": 32,
+      "final_GBps": 0.5126856239287594
+    },
+    {
+      "trial": 11,
+      "depth": 32,
+      "sync_mib": 64,
+      "mode": "overwrite",
+      "verified": true,
+      "before": {
+        "time_ns": 8111994645772855,
+        "temperature_c": 28.85,
+        "disk_written_bytes": 2498280195072,
+        "disk_io_busy_ms": 44732678
+      },
+      "after": {
+        "time_ns": 8111995542031110,
+        "temperature_c": 28.85,
+        "disk_written_bytes": 2498548712448,
+        "disk_io_busy_ms": 44733483
+      },
+      "max_block_inflight": 0,
+      "bytes": 268435456,
+      "io_ns": 680487045,
+      "sync_ns": 25709794,
+      "elapsed_ns": 706197243,
+      "peak_submitted": 32,
+      "final_GBps": 0.3801139959987071
+    },
+    {
+      "trial": 12,
+      "depth": 32,
+      "sync_mib": 64,
+      "mode": "overwrite",
+      "verified": true,
+      "before": {
+        "time_ns": 8111995544800165,
+        "temperature_c": 28.85,
+        "disk_written_bytes": 2498548712448,
+        "disk_io_busy_ms": 44733483
+      },
+      "after": {
+        "time_ns": 8111997942462768,
+        "temperature_c": 29.85,
+        "disk_written_bytes": 2498817147904,
+        "disk_io_busy_ms": 44735761
+      },
+      "max_block_inflight": 0,
+      "bytes": 268435456,
+      "io_ns": 1857164724,
+      "sync_ns": 18878402,
+      "elapsed_ns": 1876043573,
+      "peak_submitted": 32,
+      "final_GBps": 0.14308593886800944
+    }
+  ],
+  "paired_trials": [
+    {
+      "trial": 0,
+      "kind": "direct",
+      "GBps": 0.7043278984715821,
+      "bytes": 268435456,
+      "io_ns": 360658826,
+      "sync_ns": 20463620,
+      "elapsed_ns": 381122850,
+      "peak_submitted": 32
+    },
+    {
+      "trial": 0,
+      "kind": "recorder",
+      "GBps": 1.835737820944267,
+      "bytes": 248841085,
+      "qualified": {
+        "passed": true,
+        "planned": 40,
+        "offered": 40,
+        "accepted": 40,
+        "committed": 40,
+        "missed_schedule": 0,
+        "internal_loss": 0,
+        "unknown": 0,
+        "lossless": true,
+        "min_offered_Bps": 0,
+        "min_durable_payload_Bps": 0,
+        "durable_payload_Bps": 1835737820.944267
+      },
+      "verifier": {
+        "committed": 40,
+        "known_loss": 0,
+        "ok": true,
+        "source_count": 8
+      },
+      "offered_Bps": 4077307073.958672,
+      "elapsed_ns": 135548768,
+      "data_sync_ns": {
+        "count": 4,
+        "max": 28841192,
+        "mean": 22751070.75,
+        "min": 16972565,
+        "p50": 23068671,
+        "p95": 28841192,
+        "p99": 28841192,
+        "p99_9": 28841192
+      },
+      "writer_cpu_ns": 2274492,
+      "writer_groups": 4,
+      "all_resources_returned": true,
+      "final_data_synced": true,
+      "journal_synced": true,
+      "loss_log_synced": true,
+      "peak_temperature_c": 27.85,
+      "recorder_sha256": "4145e1da7c489a48d4b51acee3adc7aa201a3b40a4818318c7dc2485845bc75f"
+    },
+    {
+      "trial": 1,
+      "kind": "recorder",
+      "GBps": 2.168853913082451,
+      "bytes": 248841085,
+      "qualified": {
+        "passed": true,
+        "planned": 40,
+        "offered": 40,
+        "accepted": 40,
+        "committed": 40,
+        "missed_schedule": 0,
+        "internal_loss": 0,
+        "unknown": 0,
+        "lossless": true,
+        "min_offered_Bps": 0,
+        "min_durable_payload_Bps": 0,
+        "durable_payload_Bps": 2168853913.082451
+      },
+      "verifier": {
+        "committed": 40,
+        "known_loss": 0,
+        "ok": true,
+        "source_count": 8
+      },
+      "offered_Bps": 4077335000.6746073,
+      "elapsed_ns": 114729719,
+      "data_sync_ns": {
+        "count": 4,
+        "max": 27272878,
+        "mean": 21886574.75,
+        "min": 15455618,
+        "p50": 22020095,
+        "p95": 27272878,
+        "p99": 27272878,
+        "p99_9": 27272878
+      },
+      "writer_cpu_ns": 1820320,
+      "writer_groups": 4,
+      "all_resources_returned": true,
+      "final_data_synced": true,
+      "journal_synced": true,
+      "loss_log_synced": true,
+      "peak_temperature_c": 27.85,
+      "recorder_sha256": "4145e1da7c489a48d4b51acee3adc7aa201a3b40a4818318c7dc2485845bc75f"
+    },
+    {
+      "trial": 1,
+      "kind": "direct",
+      "GBps": 3.082923831795107,
+      "bytes": 268435456,
+      "io_ns": 83667182,
+      "sync_ns": 3404341,
+      "elapsed_ns": 87071712,
+      "peak_submitted": 32
+    },
+    {
+      "trial": 2,
+      "kind": "direct",
+      "GBps": 3.108529226447866,
+      "bytes": 268435456,
+      "io_ns": 82877058,
+      "sync_ns": 3477181,
+      "elapsed_ns": 86354490,
+      "peak_submitted": 32
+    },
+    {
+      "trial": 2,
+      "kind": "recorder",
+      "GBps": 0.1734386431187455,
+      "bytes": 248841085,
+      "qualified": {
+        "passed": true,
+        "planned": 40,
+        "offered": 40,
+        "accepted": 40,
+        "committed": 40,
+        "missed_schedule": 0,
+        "internal_loss": 0,
+        "unknown": 0,
+        "lossless": true,
+        "min_offered_Bps": 0,
+        "min_durable_payload_Bps": 0,
+        "durable_payload_Bps": 173438643.11874548
+      },
+      "verifier": {
+        "committed": 40,
+        "known_loss": 0,
+        "ok": true,
+        "source_count": 8
+      },
+      "offered_Bps": 4077383038.1933985,
+      "elapsed_ns": 1434697571,
+      "data_sync_ns": {
+        "count": 4,
+        "max": 433388538,
+        "mean": 340594235.0,
+        "min": 285305067,
+        "p50": 301989887,
+        "p95": 433388538,
+        "p99": 433388538,
+        "p99_9": 433388538
+      },
+      "writer_cpu_ns": 22668302,
+      "writer_groups": 4,
+      "all_resources_returned": true,
+      "final_data_synced": true,
+      "journal_synced": true,
+      "loss_log_synced": true,
+      "peak_temperature_c": 28.85,
+      "recorder_sha256": "4145e1da7c489a48d4b51acee3adc7aa201a3b40a4818318c7dc2485845bc75f"
+    }
+  ]
+}

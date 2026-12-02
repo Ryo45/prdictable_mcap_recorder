@@ -43,4 +43,4 @@ python3 -B tools/bench_bounded_ssd.py --mib 256 --seconds 5 \
   --sample-ms 20 --large --out target/borrow-crc-local
 ```
 
-fmt、Clippy、Rust回帰72件が合格。 [各試行のJSON](receiver-storage-followup-results.json) · [前回の0.5秒受理試験](receiver-capacity.md)
+fmt、Clippy、Rust回帰72件が合格。 [各試行のJSON](receiver-storage-followup-results.json) · [前回の0.5秒受理試験](receiver-capacity.md) · [Direct I/OのQD試験とRecorderの新規ファイル比較](receiver-storage-ceiling.md)
