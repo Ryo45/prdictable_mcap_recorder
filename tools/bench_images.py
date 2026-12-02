@@ -224,12 +224,14 @@ def make_config(args, extras):
         if args.layer == "direct":
             phase = i * 1_000_000 // (args.cameras * args.fps) if args.fps else 0
             offer_limit = f", offer_limit={args.frames_per_source}" if args.frames_per_source else ""
-            value += (f'kind="image"\ntransform="{args.transform}"\n'
+            raw_file = f", raw_file={json.dumps(str(args.raw_images), ensure_ascii=False)}" if args.raw_images else ""
+            transform_cap = f"max_transformed_bytes={args.max_transformed_bytes}\n" if args.max_transformed_bytes else ""
+            value += (f'kind="image"\ntransform="{args.transform}"\n{transform_cap}'
                       f'image={{ width={args.width}, height={args.height}, format="{args.format}", '
                       f'{f"frame_bytes={args.payload}, " if args.format == "bytes" else ""}'
                       f'mode="{args.mode}", pattern="{args.pattern}", frames={args.images}, '
                       f'fps={args.fps}, phase_us={phase}, catch_up={str(args.catch_up).lower()}'
-                      f'{offer_limit} }}\n')
+                      f'{offer_limit}{raw_file} }}\n')
         else:
             value += (f'kind="ros2"\ntopic="{args.prefix}/camera_{i}/image_raw"\n'
                       f'message_type="sensor_msgs/msg/Image"\nqos="{args.qos}"\n'
@@ -648,7 +650,10 @@ def arguments():
     p.add_argument("--durability", choices=("barrier", "overlap"), default="overlap")
     p.add_argument("--transform", choices=("identity", "zstd"), default="identity")
     p.add_argument("--format", choices=("rgb8", "mono8", "bytes"), default="rgb8")
-    p.add_argument("--pattern", choices=("random", "constant"), default="random")
+    p.add_argument("--pattern", choices=("random", "constant", "random-prefix"),
+                   help="random-prefix uses pseudorandom bytes in the first sixteenth of each Direct image")
+    p.add_argument("--raw-images", type=Path, help="prefill the Direct dataset from concatenated raw frames")
+    p.add_argument("--max-transformed-bytes", type=int, help="size of each Direct zstd output slot before envelope")
     p.add_argument("--qos", choices=("reliable", "sensor-data"), default="reliable")
     p.add_argument("--receiver", choices=("python", "native"), default="python")
     p.add_argument("--sample-ms", type=int, default=0, help="sample Linux VM and block statistics every 10–250 ms")
@@ -674,8 +679,9 @@ def arguments():
         args.payload = args.width * args.height * (3 if args.format == "rgb8" else 1)
         if args.width <= 0 or args.height <= 0 or args.frame_bytes:
             p.error("pixel formats require positive dimensions; --frame-bytes is for bytes")
+    max_buffers = 512 if args.max_transformed_bytes is not None else 64
     if (not 1 <= args.payload <= 16*MIB-256 or not 1 <= args.cameras <= 8 or not 1 <= args.images <= 64
-            or not 1 <= args.buffers <= 64 or not 0 <= args.fps <= 10000 or not 1 <= args.seconds <= 30
+            or not 1 <= args.buffers <= max_buffers or not 0 <= args.fps <= 10000 or not 1 <= args.seconds <= 30
             or not 16 <= args.output_mib <= 8192 or not 64 <= args.memory_mib <= 3072
             or not 1 <= args.queue <= 4096 or not 1 <= args.cpus <= 16 or not 1 <= args.depth <= 32
             or not 0 <= args.seed < 2**64):
@@ -685,12 +691,12 @@ def arguments():
     if not (1 <= args.commit_mib <= args.pending_mib <= 2048 and 1 <= args.commit_ms <= 30000):
         p.error("invalid commit limits")
     if args.frames_per_source is not None:
-        if (args.layer != "direct" or not args.fps or args.catch_up or args.transform != "identity"
+        if (args.layer != "direct" or not args.fps or args.catch_up
                 or not 1 <= args.frames_per_source <= args.fps * args.seconds):
-            p.error("fixed offers require paced Direct identity without catch-up and spare room in the duration")
+            p.error("fixed offers require paced Direct input without catch-up and enough time for each offer")
         wire_bound = args.frames_per_source * args.cameras * (args.payload + 87) + MIB
-        if wire_bound > args.output_mib * MIB:
-            p.error("the full workload must fit below the MCAP output cap")
+        if args.transform == "identity" and wire_bound > args.output_mib * MIB:
+            p.error("the full identity workload must fit below the MCAP output cap")
     elif args.min_offered_bps or args.min_durable_bps:
         p.error("bandwidth qualification requires --frames-per-source")
     if min(args.min_offered_bps, args.min_durable_bps) < 0:
@@ -703,6 +709,20 @@ def arguments():
         p.error("--receiver native requires a bridge or ROS recording layer")
     if args.layer != "direct" and (args.transform != "identity" or args.mode != "copy"):
         p.error("ROS trials require identity; use --mode borrow only for direct")
+    if args.max_transformed_bytes is not None and (
+            args.layer != "direct" or args.transform != "zstd" or args.max_transformed_bytes < 1):
+        p.error("max-transformed-bytes requires Direct zstd and a positive byte limit")
+    if args.layer != "direct" and (args.pattern == "random-prefix" or args.raw_images):
+        p.error("raw-images and random-prefix are supported only by the Direct generator")
+    if args.raw_images:
+        if args.pattern:
+            p.error("raw-images cannot be combined with a synthetic pattern")
+        args.raw_images = args.raw_images.resolve()
+        if not args.raw_images.is_file() or args.raw_images.stat().st_size != args.images * args.payload:
+            p.error("raw-images must contain exactly --images concatenated raw frames")
+        args.pattern = "file"
+    else:
+        args.pattern = args.pattern or "random"
     if args.mode == "borrow":
         if args.transform != "identity":
             p.error("borrow requires identity")
@@ -753,6 +773,8 @@ def main():
         state = subprocess.run(["git", "status", "--porcelain"], cwd=ROOT, capture_output=True, text=True)
         manifest["worktree_dirty"] = bool(state.stdout) if not state.returncode else None
     manifest["recorder_sha256"] = sha256(args.recorder) if args.recorder.is_file() else None
+    if args.raw_images:
+        manifest["raw_images_sha256"] = sha256(args.raw_images)
     manifest["publisher_sha256"] = sha256(args.publisher) if args.publisher else None
     if args.receiver == "native":
         manifest["receiver_sha256"] = sha256(args.publisher.with_name("image_bridge"))

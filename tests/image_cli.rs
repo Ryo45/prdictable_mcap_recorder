@@ -11,6 +11,10 @@ fn run(root: &std::path::Path, args: &[&str]) -> std::process::Output {
 #[test]
 fn prefilled_copy_and_borrow_use_the_live_evidence_path() {
     let temp = tempfile::tempdir().unwrap();
+    let borrowed_images: Vec<u8> = (0..4 * 64 * 32)
+        .map(|index| (index * 13 + index / (64 * 32)) as u8)
+        .collect();
+    fs::write(temp.path().join("images.raw"), &borrowed_images).unwrap();
     let config = r#"
 [record]
 writer = "sync"
@@ -25,13 +29,14 @@ id = "copy"
 kind = "image"
 buffers = 4
 transform = "zstd"
-image = {width=64, height=32, format="rgb8", mode="copy", pattern="constant", frames=4, fps=20, offer_limit=4}
+max_transformed_bytes = 1024
+image = {width=64, height=32, format="rgb8", mode="copy", pattern="random-prefix", frames=4, fps=20, offer_limit=4}
 
 [[sources]]
 id = "borrow"
 kind = "image"
 buffers = 4
-image = {width=64, height=32, format="mono8", mode="borrow", pattern="random", frames=4, fps=20, offer_limit=4}
+image = {width=64, height=32, format="mono8", mode="borrow", pattern="file", raw_file="images.raw", frames=4, fps=20, offer_limit=4}
 "#;
     fs::write(temp.path().join("config.toml"), config).unwrap();
     let args = [
@@ -96,6 +101,55 @@ image = {width=64, height=32, format="mono8", mode="borrow", pattern="random", f
     let report: serde_json::Value = serde_json::from_slice(&verified.stdout).unwrap();
     assert_eq!(report["source_count"], 2);
     assert_eq!(report["known_loss"], 0);
+    let mcap_bytes = fs::read(temp.path().join("run.mcap")).unwrap();
+    let messages = mcap::MessageStream::new(&mcap_bytes).unwrap();
+    let expected = borrowed_images.chunks_exact(64 * 32);
+    let mut seen = 0;
+    for message in messages {
+        let message = message.unwrap();
+        if message.channel.topic == "/image/borrow" {
+            assert_eq!(&message.data[56..], expected.clone().nth(seen).unwrap());
+            seen += 1;
+        }
+    }
+    assert_eq!(seen, 4);
+
+    let overflow = config.replace(
+        "max_transformed_bytes = 1024",
+        "max_transformed_bytes = 128",
+    );
+    fs::write(temp.path().join("live.toml"), &overflow).unwrap();
+    let recorded = run(
+        temp.path(),
+        &[
+            "record-images",
+            "--config",
+            "live.toml",
+            "--output",
+            "overflow.mcap",
+        ],
+    );
+    assert!(recorded.status.success(), "{recorded:?}");
+    let verified = run(temp.path(), &["verify-live", "--input", "overflow.mcap"]);
+    assert!(verified.status.success(), "{verified:?}");
+    let report: serde_json::Value = serde_json::from_slice(&verified.stdout).unwrap();
+    assert_eq!(report["known_loss"], 4);
+    let ledger = fs::read_to_string(temp.path().join("overflow-loss.jsonl")).unwrap();
+    assert!(ledger.contains("transform_failure"));
+
+    fs::write(temp.path().join("images.raw"), &borrowed_images[..1]).unwrap();
+    let truncated = run(
+        temp.path(),
+        &[
+            "record-images",
+            "--config",
+            "config.toml",
+            "--output",
+            "truncated.mcap",
+        ],
+    );
+    assert!(!truncated.status.success());
+    assert!(!temp.path().join("truncated.mcap").exists());
 
     let invalid = config.replace("mode=\"borrow\"", "mode=\"borrow\", frame_bytes=16");
     fs::write(temp.path().join("config.toml"), invalid).unwrap();

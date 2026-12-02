@@ -196,13 +196,18 @@ impl Pool {
         self.acquire_slot(None, now)
     }
 
-    pub(super) fn initialize_with_crc32(&self, mut fill: impl FnMut(usize, &mut [u8])) {
+    pub(super) fn initialize_with_crc32(
+        &self,
+        mut fill: impl FnMut(usize, &mut [u8]) -> Result<()>,
+    ) -> Result<()> {
         let mut state = self.0.state.lock().unwrap();
         assert!(state.marks.iter().all(|mark| mark.generation == 0));
         for slot in &mut state.available {
-            fill(slot.id, &mut slot.bytes);
+            slot.initialized_crc32 = None;
+            fill(slot.id, &mut slot.bytes)?;
             slot.initialized_crc32 = Some(crc32fast::hash(&slot.bytes));
         }
+        Ok(())
     }
 
     pub(super) fn acquire_slot(&self, index: Option<usize>, now: u64) -> Option<(Lease, usize)> {
@@ -433,7 +438,11 @@ mod tests {
     #[test]
     fn initialized_checksum_follows_the_slot_and_is_invalidated_on_mutable_access() {
         let pool = Pool::new(0, 1, 0, 16, Instant::now(), ReturnPolicy::default()).unwrap();
-        pool.initialize_with_crc32(|_, bytes| bytes.fill(42));
+        pool.initialize_with_crc32(|_, bytes| {
+            bytes.fill(42);
+            Ok(())
+        })
+        .unwrap();
         let (first, _) = pool.acquire(0).unwrap();
         let expected = crc32fast::hash(&[42; 16]);
         assert_eq!(first.initialized_crc32(16), Some(expected));

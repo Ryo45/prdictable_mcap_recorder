@@ -1,7 +1,10 @@
+use std::fs::File;
 use std::mem::size_of;
+use std::os::unix::fs::FileExt;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use rustix::time::ClockId;
 use serde::{Deserialize, Serialize};
 
@@ -30,6 +33,9 @@ enum Mode {
 enum Pattern {
     Random,
     Constant,
+    #[serde(rename = "random-prefix")]
+    RandomPrefix,
+    File,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -57,6 +63,7 @@ pub(super) struct Config {
     #[serde(default)]
     catch_up: bool,
     frame_bytes: Option<usize>,
+    raw_file: Option<PathBuf>,
 }
 
 impl Config {
@@ -69,6 +76,10 @@ impl Config {
             self.offer_limit
                 .is_none_or(|n| (1..=u64::from(u32::MAX) + 1).contains(&n)),
             "invalid image offer limit"
+        );
+        ensure!(
+            matches!(self.pattern, Pattern::File) == self.raw_file.is_some(),
+            "file pattern requires raw_file and synthetic patterns forbid it"
         );
         match self.format {
             Format::Bytes => {
@@ -140,29 +151,58 @@ impl Images {
         seed: u64,
     ) -> Result<Self> {
         let preparation = Instant::now();
+        let raw_file = config
+            .raw_file
+            .as_ref()
+            .map(|path| -> Result<File> {
+                ensure!(
+                    path.metadata()?.is_file(),
+                    "image set must be a regular file"
+                );
+                let file = File::open(path).context("open raw image set")?;
+                ensure!(
+                    file.metadata()?.len() == (config.frames * size) as u64,
+                    "raw image set must contain exactly frames * frame_bytes bytes"
+                );
+                Ok(file)
+            })
+            .transpose()?;
         let mut hashes = vec![0; config.frames];
-        let mut fill = |index: usize, image: &mut [u8]| {
+        let mut fill = |index: usize, image: &mut [u8]| -> Result<()> {
             let seed = seed ^ ((stream as u64) << 32) ^ index as u64;
             match config.pattern {
                 Pattern::Constant => image.fill(seed as u8),
                 Pattern::Random => randomize(image, seed),
+                Pattern::RandomPrefix => {
+                    let random_len = image.len().div_ceil(16);
+                    let (prefix, suffix) = image.split_at_mut(random_len);
+                    randomize(prefix, seed);
+                    suffix.fill(seed as u8);
+                }
+                Pattern::File => raw_file
+                    .as_ref()
+                    .expect("validated file dataset")
+                    .read_exact_at(image, (index * size) as u64)
+                    .context("prefill raw image frame")?,
             }
             hashes[index] = crc32fast::hash(image);
+            Ok(())
         };
         let mut raws = Vec::new();
         if config.borrowed() {
             pool.initialize_with_crc32(|index, bytes| {
                 let (header, body) = bytes.split_at_mut(codec::HEADER);
-                fill(index, body);
+                fill(index, body)?;
                 codec::image_header(header, size, index, Transform::Identity);
-            });
+                Ok(())
+            })?;
         } else {
             raws.try_reserve_exact(config.frames)?;
             for index in 0..config.frames {
                 let mut bytes = Vec::new();
                 bytes.try_reserve_exact(size)?;
                 bytes.resize(size, 0);
-                fill(index, &mut bytes);
+                fill(index, &mut bytes)?;
                 raws.push(bytes.into_boxed_slice());
             }
         }

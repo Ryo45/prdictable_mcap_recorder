@@ -39,6 +39,7 @@ struct InputSource {
     qos: Option<String>,
     bridge: Option<PathBuf>,
     max_payload_bytes: Option<usize>,
+    max_transformed_bytes: Option<usize>,
     #[serde(default = "default_buffer_count")]
     buffers: usize,
     #[serde(default)]
@@ -72,6 +73,7 @@ pub(super) struct SourceConfig {
     pub max_payload_bytes: usize,
     pub buffer_count: usize,
     pub transform: Transform,
+    max_transformed_bytes: Option<usize>,
 }
 
 pub(super) enum BackendConfig {
@@ -105,10 +107,15 @@ impl BackendConfig {
 
 impl SourceConfig {
     pub fn record_capacity(&self) -> usize {
-        codec::capacity(
-            self.max_payload_bytes,
-            self.transform,
-            matches!(self.backend, BackendConfig::Ros2 { .. }),
+        self.max_transformed_bytes.map_or_else(
+            || {
+                codec::capacity(
+                    self.max_payload_bytes,
+                    self.transform,
+                    matches!(self.backend, BackendConfig::Ros2 { .. }),
+                )
+            },
+            |cap| codec::HEADER + cap,
         )
     }
 }
@@ -133,6 +140,14 @@ impl InputSource {
             (1..=4096).contains(&self.buffers)
                 && (1..=16 * 1024 * 1024).contains(&max_payload_bytes),
             "invalid source bounds"
+        );
+        ensure!(
+            self.max_transformed_bytes.is_none_or(|cap| {
+                self.transform == Transform::Zstd
+                    && (1..=super::transform::output_bound(self.transform, max_payload_bytes))
+                        .contains(&cap)
+            }),
+            "max_transformed_bytes requires zstd and must be within the transform output bound"
         );
         let backend = match self.kind {
             InputKind::Image => {
@@ -200,6 +215,7 @@ impl InputSource {
             max_payload_bytes,
             buffer_count: self.buffers,
             transform: self.transform,
+            max_transformed_bytes: self.max_transformed_bytes,
         })
     }
 }
